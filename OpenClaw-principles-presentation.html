@@ -1,0 +1,3009 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Agent 原理揭秘：OpenClaw 与 WorkBuddy</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=Inter:wght@400;500&family=Geist:wght@400;500;600&family=Noto+Sans+SC:wght@300;400;500;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
+  <style>
+    /* ---- Reset & Base ---- */
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Noto Sans SC', 'Inter', sans-serif;
+      background: #000;
+    }
+    
+    /* ---- Slides Container ---- */
+    .slides-container {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      position: relative;
+      background: #faf8ff;
+    }
+    
+    /* ---- Individual Slide ---- */
+    .slide {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+      will-change: transform;
+    }
+    .slide.active   { transform: translateY(0); }
+    .slide.above    { transform: translateY(-100vh); }
+    .slide.below    { transform: translateY(100vh); }
+    
+    /* ---- Navigation Dots ---- */
+    .nav-dots {
+      position: fixed;
+      right: 24px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 1000;
+    }
+    .nav-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: rgba(0, 82, 217, 0.25);
+      cursor: pointer;
+      transition: all 0.3s ease;
+      border: 2px solid transparent;
+    }
+    .nav-dot:hover {
+      background: rgba(0, 82, 217, 0.5);
+      transform: scale(1.3);
+    }
+    .nav-dot.active {
+      background: #0052D9;
+      border-color: rgba(255,255,255,0.8);
+      box-shadow: 0 0 8px rgba(0, 82, 217, 0.4);
+    }
+    
+    /* ---- Slide Counter ---- */
+    .slide-counter {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(255,255,255,0.8);
+      backdrop-filter: blur(8px);
+      border-radius: 20px;
+      padding: 6px 20px;
+      font-size: 13px;
+      color: #0052D9;
+      font-weight: 600;
+      z-index: 1000;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+      letter-spacing: 0.05em;
+    }
+    
+    /* ---- Instruction Hint ---- */
+    .instruction-hint {
+      position: fixed;
+      bottom: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(0,82,217,0.5);
+      font-size: 13px;
+      z-index: 1000;
+      pointer-events: none;
+      transition: opacity 0.8s ease;
+    }
+    .instruction-hint.fade { opacity: 0; }
+    
+    /* === Shared Styles === */
+    .aspect-16-9-container {
+      aspect-ratio: 16 / 9;
+      width: 100vw;
+      max-height: 100vh;
+      margin: auto;
+      position: relative;
+      overflow: hidden;
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.7);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+    }
+    .glass-card-v2 {
+      background: rgba(255,255,255,.65);
+      backdrop-filter: blur(24px);
+      border: 1px solid rgba(255,255,255,.4);
+      transition: all .3s cubic-bezier(.4,0,.2,1);
+    }
+    .glass-card-v2:hover {
+      background: rgba(255,255,255,.85);
+      transform: translateY(-4px);
+      box-shadow: 0 12px 32px -8px rgba(0,80,203,.12);
+    }
+    .card-shadow {
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.05);
+    }
+    .tencent-blue { color: #0052d9; }
+    .bg-tencent-blue { background-color: #0052d9; }
+    .product-orange { color: #f37142; }
+    .business-blue { color: #308eef; }
+    .strategy-green { color: #2ba471; }
+    .text-tencent-blue { color: #0052d9; }
+    .text-product-orange { color: #f37142; }
+    .text-business-blue { color: #308eef; }
+    .text-strategy-green { color: #2ba471; }
+    .border-l-product-orange { border-left-color: #f37142; }
+    .border-l-business-blue { border-left-color: #308eef; }
+    .border-l-strategy-green { border-left-color: #2ba471; }
+    
+    /* Cover Styles */
+    .diagonal-overlay {
+      position: absolute;
+      top: 0; left: 0;
+      width: 78%;
+      height: 100%;
+      background-color: #0052D9;
+      clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%);
+      z-index: 10;
+    }
+    .main-title {
+      font-size: 5.5vw;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .sub-title {
+      font-size: 2.2vw;
+      opacity: 0.9;
+    }
+    .footer-text {
+      font-size: 1.8vw;
+      letter-spacing: 0.05em;
+    }
+    
+    /* TOC Styles */
+    .gradient-mesh {
+      background-color: #faf8ff;
+      background-image:
+        radial-gradient(at 0% 0%, hsla(217, 100%, 90%, 1) 0px, transparent 50%),
+        radial-gradient(at 50% 0%, hsla(217, 100%, 95%, 1) 0px, transparent 50%),
+        radial-gradient(at 0% 50%, hsla(217, 100%, 98%, 1) 0px, transparent 50%);
+    }
+    .scenario-item {
+      transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .scenario-item:hover {
+      transform: translateX(8px);
+    }
+    .toc-number {
+      font-size: 32px;
+      line-height: 1;
+      color: #fff;
+      font-style: italic;
+      font-weight: bold;
+      width: 48px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 14px;
+      background: #0050cb;
+      transition: transform 0.3s, box-shadow 0.3s;
+    }
+    .toc-section:hover .toc-number {
+      transform: scale(1.08);
+      box-shadow: 0 8px 24px rgba(0,80,203,0.3);
+    }
+    .toc-section {
+      transition: transform 0.2s;
+    }
+    .toc-section:hover {
+      transform: translateX(4px);
+    }
+    
+    /* Architecture Styles */
+    .vertical-text {
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+    }
+    
+    /* Timeline Styles */
+    .timeline-line {
+      position: absolute;
+      top: 50%;
+      left: 5%;
+      right: 5%;
+      height: 2px;
+      background: linear-gradient(90deg, #0050cb, #00ccf9, #0050cb);
+      z-index: 5;
+    }
+    .milestone-marker {
+      position: absolute;
+      left: -6px;
+      width: 16px;
+      height: 16px;
+      background: #0050cb;
+      border-radius: 50%;
+      z-index: 20;
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 3px rgba(0,82,217,0.2);
+    }
+    .connector-line {
+      position: absolute;
+      width: 2px;
+      z-index: 6;
+    }
+    .info-card {
+      position: absolute;
+      width: 280px;
+      background: rgba(255,255,255,0.9);
+      backdrop-filter: blur(16px);
+      border-radius: 16px;
+      padding: 20px;
+      border: 1px solid rgba(0,82,217,0.1);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.06);
+      z-index: 15;
+    }
+    .date-label {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    .milestone-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #131b2e;
+      margin-bottom: 8px;
+    }
+    .milestone-desc {
+      font-size: 15px;
+      color: #64748b;
+      line-height: 1.5;
+    }
+    .star-icon {
+      color: #f59e0b;
+      font-size: 14px;
+    }
+
+    /* Industry icon for grid */
+    .industry-icon-bg {
+      background: linear-gradient(135deg, #0066ff 0%, #0040a4 100%);
+    }
+    .header-gradient-text {
+      background: linear-gradient(90deg, #0050cb 0%, #00ccf9 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    /* Ending Styles */
+    .thank-you-text {
+      font-family: 'Noto Sans SC', sans-serif;
+      font-style: italic;
+      letter-spacing: 0.05em;
+      text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
+    }
+  </style>
+</head>
+<body>
+  <div class="slides-container">
+    <!-- ============================================================ -->
+    <!-- SLIDE 1: COVER -->
+    <!-- ============================================================ -->
+    <section class="slide active" data-slide-type="cover">
+      <main class="aspect-16-9-container bg-white flex" data-purpose="presentation-slide">
+        <div class="absolute inset-0 w-full h-full z-0" data-purpose="cityscape-background">
+          <img alt="Background" class="w-full h-full object-cover object-right" src="cover-hero.jpg" onerror="this.parentElement.style.background='linear-gradient(135deg, #e8f0fe 0%, #d2e3fc 30%, #c5d9f8 60%, #e8f0fe 100%)';this.style.display='none'">
+        </div>
+        <div class="diagonal-overlay flex flex-col justify-between p-[6%] text-white" data-purpose="content-overlay">
+          <header class="flex items-center space-x-12" data-purpose="brand-logos">
+            <span class="text-white/60 text-lg font-medium tracking-wider">WorkBuddy</span>
+          </header>
+          <section class="mt-[-4%]" data-purpose="title-section">
+            <h1 class="main-title font-bold mb-4">AI Agent 原理揭秘</h1>
+            <p class="sub-title font-medium">OpenClaw 如何让 AI 真正"干活"</p>
+          </section>
+          <footer data-purpose="footer-info">
+            <p class="footer-text font-medium">WorkBuddy × 香港浸会大学</p>
+          </footer>
+        </div>
+        <div class="absolute right-[3%] top-1/2 -translate-y-1/2 z-15" style="width:42%; max-width:620px;" data-purpose="cover-hero-image">
+          <div class="cover-fallback-graphic" style="width:100%;">
+            <svg viewBox="0 0 520 440" xmlns="http://www.w3.org/2000/svg" style="display:block; width:100%; height:auto;">
+              <circle cx="280" cy="140" r="120" fill="none" stroke="#0052D9" stroke-width="2" opacity="0.15"/>
+              <circle cx="280" cy="140" r="90" fill="none" stroke="#308EEF" stroke-width="3" opacity="0.25"/>
+              <circle cx="280" cy="140" r="55" fill="#0052D9" opacity="0.08"/>
+              <rect x="60" y="200" width="80" height="80" rx="16" fill="none" stroke="#0052D9" stroke-width="2.5" opacity="0.12" transform="rotate(15 100 240)"/>
+              <rect x="380" y="280" width="100" height="100" rx="20" fill="none" stroke="#308EEF" stroke-width="2" opacity="0.1" transform="rotate(-10 430 330)"/>
+              <rect x="350" y="60" width="60" height="60" rx="12" fill="#308EEF" opacity="0.06" transform="rotate(25 380 90)"/>
+              <line x1="280" y1="140" x2="100" y2="240" stroke="#0052D9" stroke-width="1" opacity="0.12"/>
+              <line x1="280" y1="140" x2="430" y2="330" stroke="#308EEF" stroke-width="1" opacity="0.1"/>
+              <line x1="280" y1="140" x2="380" y2="90" stroke="#0052D9" stroke-width="1" opacity="0.1"/>
+              <circle cx="100" cy="240" r="5" fill="#0052D9" opacity="0.3"/>
+              <circle cx="430" cy="330" r="4" fill="#308EEF" opacity="0.25"/>
+              <circle cx="380" cy="90" r="4" fill="#0052D9" opacity="0.2"/>
+              <circle cx="160" cy="360" r="6" fill="#308EEF" opacity="0.2"/>
+              <circle cx="450" cy="180" r="3" fill="#0052D9" opacity="0.15"/>
+              <path d="M 0 400 Q 130 340 260 400 Q 390 460 520 400" fill="none" stroke="#0052D9" stroke-width="2" opacity="0.08"/>
+              <path d="M 20 420 Q 130 370 260 420 Q 390 470 500 420" fill="none" stroke="#308EEF" stroke-width="1.5" opacity="0.06"/>
+            </svg>
+          </div>
+          <img src="cover-hero.jpg" alt="科技城市场景" class="cover-hero-img" style="display:none; width:100%; height:auto; filter: drop-shadow(0 20px 40px rgba(0,30,80,0.15));" onload="var fb=this.parentElement.querySelector('.cover-fallback-graphic');if(fb)fb.style.display='none';this.style.display='block';" onerror="">
+        </div>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 2: TABLE OF CONTENTS -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="toc">
+      <div class="w-full h-full flex flex-row overflow-hidden gradient-mesh">
+        <div class="w-[35%] h-full relative overflow-hidden flex items-center justify-center p-12">
+          <div class="relative w-full h-[80%] flex items-center justify-center">
+            <div class="absolute w-[120%] h-[120%] bg-primary/5 rounded-full blur-[120px]"></div>
+            <div class="relative w-full aspect-square max-w-md">
+              <div class="absolute inset-0 bg-white/40 backdrop-blur-3xl rounded-[3rem] border border-white/30 shadow-2xl overflow-hidden group">
+                <img class="w-full h-full object-cover scale-110 transition-transform duration-[10s] ease-linear group-hover:scale-125"
+                     src="cover-hero.jpg" alt="Abstract decoration"
+                     onerror="this.parentElement.style.background='linear-gradient(135deg, #e0e7ff, #dae2fd)'; this.style.display='none'">
+              </div>
+              <div class="absolute -top-8 -right-8 w-24 h-24 bg-[#00ccf9]/30 backdrop-blur-lg rounded-full border border-white/40 shadow-lg"></div>
+              <div class="absolute -bottom-12 left-1/4 w-40 h-40 bg-primary/10 backdrop-blur-md rounded-full border border-white/20 shadow-xl"></div>
+            </div>
+          </div>
+        </div>
+        <div class="w-[65%] h-full flex items-center bg-white/40 backdrop-blur-sm px-24">
+          <div class="max-w-4xl w-full">
+            <div class="mb-6">
+              <h1 class="text-5xl font-bold text-primary tracking-tight mb-4" style="color:#0050cb;">目录</h1>
+              <div class="w-24 h-1.5 bg-[#0052D9] rounded-full"></div>
+            </div>
+            <div class="grid grid-cols-1 gap-y-3">
+              <!-- 板块 1：AI Agent 基础认知 -->
+              <div class="toc-section flex items-center gap-3 pb-3 border-b border-slate-200/60">
+                <span class="toc-number flex-shrink-0" style="background: linear-gradient(135deg, #0052D9, #0066ff);">01</span>
+                <div class="flex-1 min-w-0">
+                  <h3 class="text-lg font-bold tracking-wide mb-0.5" style="color:#131b2e;">AI Agent 基础认知</h3>
+                  <p class="text-xs text-slate-500 leading-relaxed">什么是 AI Agent、核心循环、OpenClaw 六层架构、Gateway 网关、Pi Agent + Skills、记忆与触手、内部工作原理</p>
+                </div>
+              </div>
+              <!-- 板块 2：实战案例 -->
+              <div class="toc-section flex items-center gap-3 pb-3 border-b border-slate-200/60">
+                <span class="toc-number flex-shrink-0" style="background: linear-gradient(135deg, #00b5d1, #00ccf9);">02</span>
+                <div class="flex-1 min-w-0">
+                  <h3 class="text-lg font-bold tracking-wide mb-0.5" style="color:#131b2e;">实战案例：模块协作</h3>
+                  <p class="text-xs text-slate-500 leading-relaxed">完整演示 Gateway、Pi Agent、Skills、Memory 等各模块如何协同完成一次真实任务</p>
+                </div>
+              </div>
+              <!-- 板块 3：SKILL 深度解析 -->
+              <div class="toc-section flex items-center gap-3 pb-3 border-b border-slate-200/60">
+                <span class="toc-number flex-shrink-0" style="background: linear-gradient(135deg, #7c3aed, #a78bfa);">03</span>
+                <div class="flex-1 min-w-0">
+                  <h3 class="text-lg font-bold tracking-wide mb-0.5" style="color:#131b2e;">SKILL 深度解析</h3>
+                  <p class="text-xs text-slate-500 leading-relaxed">架构全景、调用原理与生命周期、迭代实战（文件级变更详解）、迭代方法论、从零创建完整流程</p>
+                </div>
+              </div>
+              <!-- 板块 4：MCP 架构与开发 -->
+              <div class="toc-section flex items-center gap-3 pb-3 border-b border-slate-200/60">
+                <span class="toc-number flex-shrink-0" style="background: linear-gradient(135deg, #f59e0b, #fbbf24);">04</span>
+                <div class="flex-1 min-w-0">
+                  <h3 class="text-lg font-bold tracking-wide mb-0.5" style="color:#131b2e;">MCP 架构与开发</h3>
+                  <p class="text-xs text-slate-500 leading-relaxed">架构核心概念、手动编写全流程、调用流程深度解析、核心原理与运行指南</p>
+                </div>
+              </div>
+              <!-- 板块 5：总结与展望 -->
+              <div class="toc-section flex items-center gap-3">
+                <span class="toc-number flex-shrink-0" style="background: linear-gradient(135deg, #10b981, #34d399);">05</span>
+                <div class="flex-1 min-w-0">
+                  <h3 class="text-lg font-bold tracking-wide mb-0.5" style="color:#131b2e;">总结与展望</h3>
+                  <p class="text-xs text-slate-500 leading-relaxed">从 OpenClaw 开源框架到 WorkBuddy 企业产品，理解设计理念的延续与升级</p>
+                </div>
+              </div>
+            </div>
+            <div class="mt-6 flex items-center gap-3 text-outline opacity-40">
+              <span class="text-sm uppercase tracking-widest">Fluid Intelligence</span>
+              <div class="w-8 h-px bg-outline"></div>
+              <span class="text-sm">2026</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 3: 什么是 AI Agent？ (Layout L - Product Intro) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-10 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex justify-between items-start mb-4 flex-shrink-0">
+          <div>
+            <div class="flex items-center gap-3 mb-1">
+              <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+              <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">什么是 AI Agent？</h1>
+            </div>
+            <h2 class="text-4xl font-extrabold text-tencent-blue mt-2">从"会聊天"到"会干活"的进化</h2>
+          </div>
+          <div class="flex flex-col items-end gap-6">
+            <div class="flex items-center gap-2 text-tencent-blue/40 font-medium text-sm">OpenClaw · WorkBuddy</div>
+          </div>
+        </header>
+
+        <section class="grid grid-cols-3 gap-6 mb-4 flex-shrink-0">
+          <!-- Card 1 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-product-orange card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-tencent-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">传统聊天机器人</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">只能"说"不能"做"——你问它答，无法操作你的文件、搜索网页、执行任务。每次对话都是独立的，没有长期记忆。</p>
+            </div>
+          </div>
+          <!-- Card 2 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-business-blue card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-business-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">AI Agent 智能体</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">既能"想"又能"做"——自主感知环境、推理规划、调用工具执行任务。拥有记忆和持续学习能力。</p>
+            </div>
+          </div>
+          <!-- Card 3 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-strategy-green card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-strategy-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">为什么需要 Agent？</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">让 AI 真正替你干活——整理文件、写报告、查资料、发邮件。不是给你建议，而是直接帮你完成。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="grid grid-cols-12 gap-8 flex-grow min-h-0">
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <svg class="w-5 h-5 text-product-orange" fill="currentColor" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"></path></svg>
+              <h4 class="text-xl font-bold text-slate-800">Agent 三要素</h4>
+            </div>
+            <div class="space-y-3">
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">1</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">大脑（LLM）</span>——大语言模型负责推理、规划和决策</p>
+              </div>
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">2</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">工具（Tools）</span>——读写文件、执行命令、搜索网页等能力</p>
+              </div>
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-strategy-green text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">3</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">记忆（Memory）</span>——记住用户偏好和历史，越用越懂你</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <svg class="w-5 h-5 text-tencent-blue" fill="currentColor" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"></path></svg>
+              <h4 class="text-xl font-bold text-slate-800">生动的类比</h4>
+            </div>
+            <div class="grid grid-cols-2 gap-3 flex-grow">
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm hover:bg-white/80 transition-colors">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">forum</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">聊天机器人 = 电话答录机</span>
+                <span class="text-xs text-slate-500 mt-1">只能留言，不能做事</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm hover:bg-white/80 transition-colors">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">smart_toy</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">AI Agent = 私人助理</span>
+                <span class="text-xs text-slate-500 mt-1">直接帮你把事情做完</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm hover:bg-white/80 transition-colors">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">psychology</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">LLM = 大脑</span>
+                <span class="text-xs text-slate-500 mt-1">负责思考与决策</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm hover:bg-white/80 transition-colors">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">build</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">Tools = 双手</span>
+                <span class="text-xs text-slate-500 mt-1">执行具体操作</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 4: Agent 核心循环 (Layout A - Cards) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-cards">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex justify-between items-start mb-4 flex-shrink-0">
+          <div>
+            <div class="flex items-center gap-3 mb-1">
+              <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+              <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">Agent 核心循环</h1>
+            </div>
+            <h2 class="text-4xl font-extrabold text-tencent-blue mt-2">感知→思考→行动（ReAct 循环）</h2>
+          </div>
+          <div class="flex items-center gap-4">
+            <span class="text-tencent-blue/40 font-medium text-sm uppercase tracking-widest"></span>
+          </div>
+        </header>
+        <section class="grid grid-cols-3 gap-6 flex-grow min-h-0">
+          <!-- Card 1: 感知 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-product-orange card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M1 1l22 22M12 21a9 9 0 100-18 9 9 0 000 18z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-product-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></circle><path d="M12 6v6l4 2" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">① 感知 Perceive</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium mb-3">用户通过聊天平台（微信、企微等）发送指令。网关接收消息，统一格式化，同时检索相关记忆，为推理准备上下文。</p>
+              <div class="mt-auto bg-amber-50 rounded-xl p-3 border border-amber-100">
+                <p class="text-xs text-amber-800 font-medium">💬 类比：助理听到你说"帮我整理昨天的会议纪要"</p>
+              </div>
+            </div>
+          </div>
+          <!-- Card 2: 思考 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-business-blue card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1010 10A10 10 0 0012 2zm0 18a8 8 0 118-8 8 8 0 01-8 8z"></path><path d="M12 6a6 6 0 106 6 6 6 0 00-6-6z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-business-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">② 思考 Reason</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium mb-3">AI 模型分析指令，结合可用的技能和工具，制定行动计划。如：①搜索相关邮件 → ②提取关键内容 → ③总结生成文档。</p>
+              <div class="mt-auto bg-blue-50 rounded-xl p-3 border border-blue-100">
+                <p class="text-xs text-blue-800 font-medium">🧠 类比：助理思考"先查邮件，再提取要点，最后写成报告"</p>
+              </div>
+            </div>
+          </div>
+          <!-- Card 3: 行动 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-strategy-green card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-strategy-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></polyline><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">③ 行动 Act</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium mb-3">按计划执行工具调用——搜索邮件、读取内容、调用总结能力、写入文件。执行结果反馈给模型，循环直到任务完成。</p>
+              <div class="mt-auto bg-green-50 rounded-xl p-3 border border-green-100">
+                <p class="text-xs text-green-800 font-medium">🤖 类比：助理打开邮箱→找到邮件→写成报告→放在你桌面上</p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- Loop indicator -->
+        <div class="flex items-center justify-center gap-4 mt-2 flex-shrink-0">
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-slate-400">感知</span>
+            <svg class="w-4 h-4 text-product-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+            <span class="text-sm text-slate-400">思考</span>
+            <svg class="w-4 h-4 text-business-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+            <span class="text-sm text-slate-400">行动</span>
+            <svg class="w-4 h-4 text-strategy-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+            <span class="text-sm text-slate-400">观察</span>
+            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+            <span class="text-sm font-bold text-tencent-blue">继续循环</span>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 5: OpenClaw 六层架构全景 (Layout I - Architecture) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-architecture">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex justify-between items-start mb-3 flex-shrink-0">
+          <div>
+            <div class="flex items-center gap-3 mb-1">
+              <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+              <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">OpenClaw 六层架构全景</h1>
+            </div>
+            <h2 class="text-2xl font-bold text-slate-600 mt-1">AI Agent 执行网关的完整技术蓝图</h2>
+          </div>
+        </header>
+
+        <div class="flex-1 flex gap-2 min-h-0">
+          <!-- Left Labels -->
+          <div class="w-16 flex flex-col gap-2 shrink-0">
+            <div class="flex-[2] bg-blue-50 border border-blue-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-[#0066ff] font-bold text-xs">通信渠道</span>
+            </div>
+            <div class="flex-[1.5] bg-cyan-50 border border-cyan-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-[#00b5d1] font-bold text-xs">网关</span>
+            </div>
+            <div class="flex-[2.5] bg-indigo-50 border border-indigo-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-[#0052cc] font-bold text-xs">智能体</span>
+            </div>
+            <div class="flex-[1.5] bg-purple-50 border border-purple-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-[#7c3aed] font-bold text-xs">技能</span>
+            </div>
+            <div class="flex-[1.5] bg-amber-50 border border-amber-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-[#d97706] font-bold text-xs">记忆</span>
+            </div>
+            <div class="flex-[1] bg-slate-50 border border-slate-200 rounded flex items-center justify-center">
+              <span class="vertical-text text-slate-500 font-bold text-xs">节点</span>
+            </div>
+          </div>
+
+          <!-- Right Content -->
+          <div class="flex-1 flex flex-col gap-2 min-h-0">
+            <!-- Layer 1: 通信渠道 -->
+            <div class="flex-[2] border-2 border-[#0066ff]/30 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-[#0066ff] text-white text-center py-1.5 text-sm font-bold">通信渠道层 Channels</div>
+              <div class="flex-1 grid grid-cols-5 gap-2 p-3 bg-white items-center">
+                <div class="text-center p-2 bg-green-50 rounded text-xs font-medium text-green-700">微信/企微</div>
+                <div class="text-center p-2 bg-blue-50 rounded text-xs font-medium text-blue-700">飞书</div>
+                <div class="text-center p-2 bg-purple-50 rounded text-xs font-medium text-purple-700">Discord</div>
+                <div class="text-center p-2 bg-cyan-50 rounded text-xs font-medium text-cyan-700">Telegram</div>
+                <div class="text-center p-2 bg-amber-50 rounded text-xs font-medium text-amber-700">Slack 等20+</div>
+              </div>
+            </div>
+
+            <!-- Layer 2: 网关 -->
+            <div class="flex-[1.5] border-2 border-[#00b5d1]/30 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-[#00b5d1] text-white text-center py-1.5 text-sm font-bold">网关层 Gateway</div>
+              <div class="flex-1 grid grid-cols-3 gap-2 p-3 bg-white items-center">
+                <div class="text-center p-2 bg-cyan-50 rounded text-xs font-medium text-cyan-700">路由引擎</div>
+                <div class="text-center p-2 bg-cyan-50 rounded text-xs font-medium text-cyan-700">会话管理</div>
+                <div class="text-center p-2 bg-cyan-50 rounded text-xs font-medium text-cyan-700">指令分发</div>
+              </div>
+            </div>
+
+            <!-- Layer 3: 智能体 -->
+            <div class="flex-[2.5] border-2 border-[#0052cc]/30 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-[#0052cc] text-white text-center py-1.5 text-sm font-bold">智能体层 Pi Agent（大脑）</div>
+              <div class="flex-1 p-3 bg-white flex flex-col gap-2">
+                <div class="grid grid-cols-4 gap-2 flex-1">
+                  <div class="text-center p-2 bg-indigo-50 rounded text-xs font-medium text-indigo-700">LLM 推理</div>
+                  <div class="text-center p-2 bg-indigo-50 rounded text-xs font-medium text-indigo-700">任务规划</div>
+                  <div class="text-center p-2 bg-indigo-50 rounded text-xs font-medium text-indigo-700">上下文组装</div>
+                  <div class="text-center p-2 bg-indigo-50 rounded text-xs font-medium text-indigo-700">会话树</div>
+                </div>
+                <div class="text-xs text-slate-500 px-2">默认只有4个基础工具：Read / Write / Edit / Bash，能力按需"生长"</div>
+              </div>
+            </div>
+
+            <!-- Layer 4: 技能 -->
+            <div class="flex-[1.5] border-2 border-[#7c3aed]/30 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-[#7c3aed] text-white text-center py-1.5 text-sm font-bold">技能层 Skills</div>
+              <div class="flex-1 grid grid-cols-4 gap-2 p-3 bg-white items-center">
+                <div class="text-center p-2 bg-purple-50 rounded text-xs font-medium text-purple-700">邮件处理</div>
+                <div class="text-center p-2 bg-purple-50 rounded text-xs font-medium text-purple-700">PDF/文档</div>
+                <div class="text-center p-2 bg-purple-50 rounded text-xs font-medium text-purple-700">网页搜索</div>
+                <div class="text-center p-2 bg-purple-50 rounded text-xs font-medium text-purple-700">按需加载…</div>
+              </div>
+            </div>
+
+            <!-- Layer 5: 记忆 -->
+            <div class="flex-[1.5] border-2 border-[#d97706]/30 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-[#d97706] text-white text-center py-1.5 text-sm font-bold">记忆层 Memory</div>
+              <div class="flex-1 grid grid-cols-3 gap-2 p-3 bg-white items-center">
+                <div class="text-center p-2 bg-amber-50 rounded text-xs font-medium text-amber-700">会话记录 .jsonl</div>
+                <div class="text-center p-2 bg-amber-50 rounded text-xs font-medium text-amber-700">长期记忆 .md</div>
+                <div class="text-center p-2 bg-amber-50 rounded text-xs font-medium text-amber-700">向量检索</div>
+              </div>
+            </div>
+
+            <!-- Layer 6: 节点 -->
+            <div class="flex-[1] border-2 border-slate-300 rounded-lg flex flex-col overflow-hidden">
+              <div class="bg-slate-500 text-white text-center py-1.5 text-sm font-bold">节点层 Nodes（物理延伸）</div>
+              <div class="flex-1 grid grid-cols-3 gap-2 p-3 bg-white items-center">
+                <div class="text-center p-2 bg-slate-50 rounded text-xs font-medium text-slate-600">文件系统操作</div>
+                <div class="text-center p-2 bg-slate-50 rounded text-xs font-medium text-slate-600">硬件访问</div>
+                <div class="text-center p-2 bg-slate-50 rounded text-xs font-medium text-slate-600">Docker 沙箱</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 6: Gateway 网关 (Layout A - Cards) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-cards">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex justify-between items-start mb-4 flex-shrink-0">
+          <div>
+            <div class="flex items-center gap-3 mb-1">
+              <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+              <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">中枢神经：Gateway 网关</h1>
+            </div>
+            <h2 class="text-4xl font-extrabold text-tencent-blue mt-2">系统的唯一权威中心</h2>
+          </div>
+        </header>
+        <section class="grid grid-cols-3 gap-6 flex-grow min-h-0">
+          <!-- Card 1 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-product-orange card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4m0 6l-4 4-4-4"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-product-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></polyline><polyline points="8 6 2 12 8 18" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></polyline></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">连接与路由</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">Gateway 是唯一常驻后台进程，连接所有聊天平台（微信、企微、飞书等20+）。收到消息后，根据规则分发给对应的智能体处理。</p>
+              <div class="mt-auto bg-amber-50 rounded-xl p-3 border border-amber-100 mt-3">
+                <p class="text-xs text-amber-800 font-medium">🏢 类比：小区物业中控室——所有访客必须先到这里登记</p>
+              </div>
+            </div>
+          </div>
+          <!-- Card 2 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-business-blue card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-business-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></rect><line x1="3" y1="9" x2="21" y2="9" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></line><line x1="9" y1="21" x2="9" y2="9" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></line></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">会话管理</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">维护与多个用户、多个平台的会话状态。同一会话内消息串行处理，避免并发冲突——就像排队办事，一个一个来。</p>
+              <div class="mt-auto bg-blue-50 rounded-xl p-3 border border-blue-100 mt-3">
+                <p class="text-xs text-blue-800 font-medium">📋 关键设计：串行队列保证数据一致性，防止两个任务同时改文件</p>
+              </div>
+            </div>
+          </div>
+          <!-- Card 3 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-strategy-green card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-strategy-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">指令分发与状态同步</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">将指令分发给相应智能体或节点执行。实时同步任务状态，把执行结果反馈给用户。即使关闭控制台，后台仍在运行。</p>
+              <div class="mt-auto bg-green-50 rounded-xl p-3 border border-green-100 mt-3">
+                <p class="text-xs text-green-800 font-medium">⚡ 关闭UI = 关掉监控屏幕，中控室照样运转</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 7: Pi Agent + Skills (Layout D - Grid) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-grid">
+      <main class="aspect-16-9 w-full flex flex-col px-8 py-6 relative overflow-hidden" style="max-height:100vh;">
+        <div class="absolute -top-[20%] -right-[10%] w-[60%] h-[60%] bg-primary-container/5 blur-[120px] rounded-full pointer-events-none"></div>
+        <div class="absolute -bottom-[20%] -left-[10%] w-[50%] h-[50%] bg-secondary-container/5 blur-[100px] rounded-full pointer-events-none"></div>
+
+        <header class="flex justify-between items-end w-full mb-8 z-10">
+          <div class="flex items-center gap-4">
+            <div class="w-12 h-12 bg-primary-container flex items-center justify-center transform -skew-x-12" style="background-color:#0050cb;">
+              <span class="material-symbols-outlined text-white text-3xl skew-x-12" style="font-variation-settings: 'FILL' 1;">psychology</span>
+            </div>
+            <h1 class="text-3xl font-bold italic header-gradient-text tracking-tight">大脑与工具箱：Pi Agent + Skills</h1>
+          </div>
+        </header>
+
+        <div class="grid grid-cols-2 grid-rows-2 gap-5 flex-grow z-10 pb-4">
+          <!-- Card 1 -->
+          <article class="glass-card-v2 rounded-xl p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-3">
+              <div class="industry-icon-bg w-14 h-14 rounded-full flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
+                <span class="material-symbols-outlined text-white text-3xl">smart_toy</span>
+              </div>
+              <h2 class="text-xl font-bold" style="color:#131b2e;">Pi Agent 极简核心</h2>
+            </div>
+            <p class="text-base leading-relaxed" style="color:#64748b;">默认只有 Read / Write / Edit / Bash 四个基础工具。核心极小，但允许能力在运行中"长出来"——需要什么工具，Agent 自己编写扩展。</p>
+          </article>
+          <!-- Card 2 -->
+          <article class="glass-card-v2 rounded-xl p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-3">
+              <div class="industry-icon-bg w-14 h-14 rounded-full flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
+                <span class="material-symbols-outlined text-white text-3xl">account_tree</span>
+              </div>
+              <h2 class="text-xl font-bold" style="color:#131b2e;">创新的会话树</h2>
+            </div>
+            <p class="text-base leading-relaxed" style="color:#64748b;">对话可以像代码分支一样分支、合并、导航。在不同分支间总结信息，探索多种方案。远超传统聊天机器人的线性对话。</p>
+          </article>
+          <!-- Card 3 -->
+          <article class="glass-card-v2 rounded-xl p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-3">
+              <div class="industry-icon-bg w-14 h-14 rounded-full flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
+                <span class="material-symbols-outlined text-white text-3xl">description</span>
+              </div>
+              <h2 class="text-xl font-bold" style="color:#131b2e;">Skills 技能：按需加载</h2>
+            </div>
+            <p class="text-base leading-relaxed" style="color:#64748b;">系统提示词中只放技能目录（名称+描述），模型判断需要时才读取完整 SKILL.md。大幅节省 Token 开销，支持"即用即装"。</p>
+          </article>
+          <!-- Card 4 -->
+          <article class="glass-card-v2 rounded-xl p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-3">
+              <div class="industry-icon-bg w-14 h-14 rounded-full flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
+                <span class="material-symbols-outlined text-white text-3xl">extension</span>
+              </div>
+              <h2 class="text-xl font-bold" style="color:#131b2e;">动态语义装配</h2>
+            </div>
+            <p class="text-base leading-relaxed" style="color:#64748b;">Agent 可在运行时根据用户意图动态发现、下载、调用新技能。技能生态由社区贡献，像 App Store 一样持续丰富。</p>
+          </article>
+        </div>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 8: 记忆与节点 (Layout C - Mixed) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-mixed">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-4 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">记忆与触手</h1>
+          </div>
+          <p class="text-xl text-slate-500 font-medium">让 AI 记住过去、触及现实世界</p>
+        </header>
+        <section class="grid grid-cols-12 gap-8 flex-grow min-h-0">
+          <!-- Left Column: 记忆系统 -->
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <span class="material-symbols-outlined text-amber-500 text-2xl">memory</span>
+              <h4 class="text-xl font-bold text-slate-800">三层记忆架构</h4>
+            </div>
+            <div class="space-y-3 flex-grow">
+              <div class="flex items-start bg-white/70 p-4 rounded-xl border border-slate-100 shadow-sm backdrop-blur-sm">
+                <div class="w-10 h-10 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-xl mr-5 shrink-0">1</div>
+                <div>
+                  <p class="text-lg text-slate-700 font-bold mb-1">会话记录 Session History</p>
+                  <p class="text-base text-slate-500">每次对话的完整日志（JSONL 格式），可审计、可回放、可搜索</p>
+                </div>
+              </div>
+              <div class="flex items-start bg-white/70 p-4 rounded-xl border border-slate-100 shadow-sm backdrop-blur-sm">
+                <div class="w-10 h-10 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-xl mr-5 shrink-0">2</div>
+                <div>
+                  <p class="text-lg text-slate-700 font-bold mb-1">长期记忆 MEMORY.md</p>
+                  <p class="text-base text-slate-500">用户偏好、项目信息等持久化记忆。Markdown 格式，人类可读可编辑</p>
+                </div>
+              </div>
+              <div class="flex items-start bg-white/70 p-4 rounded-xl border border-slate-100 shadow-sm backdrop-blur-sm">
+                <div class="w-10 h-10 rounded-full bg-strategy-green text-white flex items-center justify-center font-bold text-xl mr-5 shrink-0">3</div>
+                <div>
+                  <p class="text-lg text-slate-700 font-bold mb-1">向量检索 Vector Search</p>
+                  <p class="text-base text-slate-500">语义+关键词混合搜索，支持模糊查询。只注入相关记忆，避免上下文溢出</p>
+                </div>
+              </div>
+              <div class="bg-amber-50 rounded-xl p-3 border border-amber-100">
+                <p class="text-xs text-amber-800 font-medium">💡 "白盒记忆"：记忆是本地 Markdown 文件，不是黑盒向量。你随时可以打开查看、修改。</p>
+              </div>
+            </div>
+          </div>
+          <!-- Right Column: 节点 -->
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <span class="material-symbols-outlined text-tencent-blue text-2xl">hub</span>
+              <h4 class="text-xl font-bold text-slate-800">节点 Nodes：物理延伸</h4>
+            </div>
+            <div class="grid grid-cols-2 gap-3 flex-grow">
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">folder_open</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">文件系统</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">直接读写你的电脑文件</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">terminal</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">命令执行</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">运行脚本、安装软件等</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">camera</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">硬件访问</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">摄像头、麦克风、定位等</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">shield</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">Docker 沙箱</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">隔离执行，保护系统安全</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 9: OpenClaw 内部工作原理详解 — 任务调度 / 记忆处理 / ReAct / 通信 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-2">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">OpenClaw 内部工作原理详解</h1>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">任务调度 · 记忆处理 · ReAct 循环 · 模块通信 — 四维深度解析</p>
+        </header>
+
+        <!-- 2x2 Grid: 四个核心板块 -->
+        <section class="grid grid-cols-2 grid-rows-2 gap-4 flex-grow min-h-0">
+
+          <!-- ========== 板块一：任务调度全流程 ========== -->
+          <div class="glass-card rounded-2xl p-4 overflow-hidden flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2 flex-shrink-0">
+              <div class="w-8 h-8 rounded-lg bg-product-orange/10 flex items-center justify-center">
+                <span class="material-symbols-outlined text-product-orange text-xl">schedule</span>
+              </div>
+              <h3 class="text-lg font-bold text-slate-800">任务调度全流程</h3>
+              <span class="text-xs text-product-orange bg-product-orange/10 px-2 py-0.5 rounded-full font-medium">Gateway 驱动</span>
+            </div>
+            <div class="space-y-1.5 flex-grow overflow-y-auto pr-1 min-h-0 text-sm">
+              <!-- Step 1 -->
+              <div class="flex items-start gap-2 bg-white/60 rounded-lg p-2 border border-slate-100">
+                <div class="w-6 h-6 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">1</div>
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-700 text-sm">用户消息到达 Channel</p>
+                  <p class="text-slate-500 text-xs leading-relaxed">微信/企微/网页/API 等通道接收用户输入，封装为标准消息体</p>
+                </div>
+              </div>
+              <!-- Step 2 -->
+              <div class="flex items-start gap-2 bg-white/60 rounded-lg p-2 border border-slate-100">
+                <div class="w-6 h-6 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">2</div>
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-700 text-sm">Gateway 接收并鉴权</p>
+                  <p class="text-slate-500 text-xs leading-relaxed">Gateway 作为唯一常驻进程，验证消息合法性、识别用户身份、检查权限</p>
+                </div>
+              </div>
+              <!-- Step 3 -->
+              <div class="flex items-start gap-2 bg-white/60 rounded-lg p-2 border border-slate-100">
+                <div class="w-6 h-6 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">3</div>
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-700 text-sm">创建 Agent 子进程</p>
+                  <p class="text-slate-500 text-xs leading-relaxed">Gateway fork 一个独立 Agent 进程，注入系统 prompt + 记忆上下文 + 工具定义</p>
+                </div>
+              </div>
+              <!-- Step 4 -->
+              <div class="flex items-start gap-2 bg-white/60 rounded-lg p-2 border border-slate-100">
+                <div class="w-6 h-6 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">4</div>
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-700 text-sm">Agent 进入 ReAct 循环</p>
+                  <p class="text-slate-500 text-xs leading-relaxed">按需加载 Skills、调用 Tools 或 Nodes 执行操作，每轮结果写回上下文</p>
+                </div>
+              </div>
+              <!-- Step 5 -->
+              <div class="flex items-start gap-2 bg-white/60 rounded-lg p-2 border border-slate-100">
+                <div class="w-6 h-6 rounded-full bg-strategy-green text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">5</div>
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-700 text-sm">Gateway 收尾与记忆落盘</p>
+                  <p class="text-slate-500 text-xs leading-relaxed">Agent 进程结束 → Gateway 收集结果 → 触发记忆写入 → 通过 Channel 回复用户</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ========== 板块二：记忆系统处理机制 ========== -->
+          <div class="glass-card rounded-2xl p-4 overflow-hidden flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2 flex-shrink-0">
+              <div class="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center">
+                <span class="material-symbols-outlined text-amber-600 text-xl">psychology</span>
+              </div>
+              <h3 class="text-lg font-bold text-slate-800">记忆系统处理机制</h3>
+              <span class="text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full font-medium">三层架构</span>
+            </div>
+            <div class="space-y-1.5 flex-grow overflow-y-auto pr-1 min-h-0 text-sm">
+              <!-- 记忆读取流程 -->
+              <div class="bg-amber-50/80 rounded-lg p-2.5 border border-amber-100">
+                <p class="font-bold text-amber-800 text-xs mb-1.5 flex items-center gap-1"><span class="material-symbols-outlined text-sm">download</span> 记忆注入流程（Agent 启动时）</p>
+                <div class="flex flex-wrap items-center gap-1 text-xs">
+                  <span class="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-amber-700 font-medium">Cloud Profile</span>
+                  <span class="text-amber-400">→</span>
+                  <span class="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-amber-700 font-medium">MEMORY.md</span>
+                  <span class="text-amber-400">→</span>
+                  <span class="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-amber-700 font-medium">日 志文件</span>
+                  <span class="text-amber-400">→</span>
+                  <span class="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-amber-700 font-medium">向量检索</span>
+                  <span class="text-amber-400">→</span>
+                  <span class="bg-amber-200 px-1.5 py-0.5 rounded font-bold text-amber-800">注入 Prompt</span>
+                </div>
+              </div>
+              <!-- 记忆写入规则 -->
+              <div class="bg-white/60 rounded-lg p-2.5 border border-slate-100">
+                <p class="font-bold text-slate-700 text-xs mb-1.5 flex items-center gap-1"><span class="material-symbols-outlined text-sm">upload</span> 记忆写入规则（任务完成后）</p>
+                <div class="grid grid-cols-2 gap-1 text-xs">
+                  <div class="flex items-start gap-1"><span class="text-product-orange font-bold">•</span><span class="text-slate-600"><b>Cloud:</b> 服务端自动学习，不可本地修改</span></div>
+                  <div class="flex items-start gap-1"><span class="text-business-blue font-bold">•</span><span class="text-slate-600"><b>User MEMORY.md:</b> 跨项目用户偏好</span></div>
+                  <div class="flex items-start gap-1"><span class="text-strategy-green font-bold">•</span><span class="text-slate-600"><b>Workspace 日志:</b> 每日追加，30天后蒸馏</span></div>
+                  <div class="flex items-start gap-1"><span class="text-amber-500 font-bold">•</span><span class="text-slate-600"><b>Workspace MEMORY:</b> 长期项目知识，人工可编辑</span></div>
+                </div>
+              </div>
+              <!-- 记忆搜索 -->
+              <div class="bg-white/60 rounded-lg p-2.5 border border-slate-100">
+                <p class="font-bold text-slate-700 text-xs mb-1.5 flex items-center gap-1"><span class="material-symbols-outlined text-sm">search</span> 按需检索策略</p>
+                <div class="text-xs text-slate-600 space-y-1">
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue font-bold">•</span><span>向量相似度 + 关键词混合搜索，只注入最相关的 Top-K 记忆</span></div>
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue font-bold">•</span><span>手动触发：conversation_search（历史对话检索）</span></div>
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue font-bold">•</span><span>避免上下文溢出：非相关记忆绝不注入</span></div>
+                </div>
+              </div>
+              <!-- 白盒记忆亮点 -->
+              <div class="bg-blue-50 rounded-lg p-2.5 border border-blue-100">
+                <p class="text-xs text-blue-700 font-medium">🔑 <b>核心理念：白盒记忆</b> — 所有记忆都是本地 Markdown/JSONL 文件，用户可随时查看、编辑、删除，不是黑盒向量数据库。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- ========== 板块三：ReAct 循环执行细节 ========== -->
+          <div class="glass-card rounded-2xl p-4 overflow-hidden flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2 flex-shrink-0">
+              <div class="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center">
+                <span class="material-symbols-outlined text-purple-600 text-xl">sync</span>
+              </div>
+              <h3 class="text-lg font-bold text-slate-800">ReAct 循环执行细节</h3>
+              <span class="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full font-medium">核心引擎</span>
+            </div>
+            <div class="space-y-1.5 flex-grow overflow-y-auto pr-1 min-h-0 text-sm">
+              <!-- 循环概览 -->
+              <div class="flex items-center gap-2 bg-purple-50/80 rounded-lg p-2 border border-purple-100">
+                <span class="text-xs font-bold text-purple-700 whitespace-nowrap">单次迭代 ≈</span>
+                <div class="flex items-center gap-1 flex-wrap">
+                  <span class="bg-white text-xs px-1.5 py-0.5 rounded border border-purple-200 font-bold text-purple-700">感知</span><span class="text-purple-400 text-xs">→</span>
+                  <span class="bg-white text-xs px-1.5 py-0.5 rounded border border-purple-200 font-bold text-purple-700">推理</span><span class="text-purple-400 text-xs">→</span>
+                  <span class="bg-white text-xs px-1.5 py-0.5 rounded border border-purple-200 font-bold text-purple-700">行动</span><span class="text-purple-400 text-xs">→</span>
+                  <span class="bg-white text-xs px-1.5 py-0.5 rounded border border-purple-200 font-bold text-purple-700">观察</span>
+                </div>
+              </div>
+              <!-- 详细步骤 -->
+              <div class="space-y-1">
+                <div class="flex items-start gap-2 bg-white/60 rounded-lg p-1.5 border border-slate-100">
+                  <span class="material-symbols-outlined text-purple-500 text-base shrink-0 mt-0.5">visibility</span>
+                  <div class="min-w-0">
+                    <p class="font-bold text-slate-700 text-xs">① 感知 Perceive</p>
+                    <p class="text-slate-500 text-xs leading-relaxed">将「系统prompt + 用户消息 + 记忆上下文 + 工具定义 + 历史工具结果」拼接为完整 context，送入 LLM</p>
+                  </div>
+                </div>
+                <div class="flex items-start gap-2 bg-white/60 rounded-lg p-1.5 border border-slate-100">
+                  <span class="material-symbols-outlined text-purple-500 text-base shrink-0 mt-0.5">psychology</span>
+                  <div class="min-w-0">
+                    <p class="font-bold text-slate-700 text-xs">② 推理 Reason</p>
+                    <p class="text-slate-500 text-xs leading-relaxed">LLM 分析当前状态，决定下一步：调用工具（tool_call）或输出结果（text）。若需工具则生成结构化调用参数</p>
+                  </div>
+                </div>
+                <div class="flex items-start gap-2 bg-white/60 rounded-lg p-1.5 border border-slate-100">
+                  <span class="material-symbols-outlined text-purple-500 text-base shrink-0 mt-0.5">play_arrow</span>
+                  <div class="min-w-0">
+                    <p class="font-bold text-slate-700 text-xs">③ 行动 Act</p>
+                    <p class="text-slate-500 text-xs leading-relaxed">执行工具调用：读/写文件、运行命令、搜索网络、调用 MCP 服务、加载 Skill。Skills 按需动态加载，用完即释放</p>
+                  </div>
+                </div>
+                <div class="flex items-start gap-2 bg-white/60 rounded-lg p-1.5 border border-slate-100">
+                  <span class="material-symbols-outlined text-purple-500 text-base shrink-0 mt-0.5">monitoring</span>
+                  <div class="min-w-0">
+                    <p class="font-bold text-slate-700 text-xs">④ 观察 Observe（工具返回）</p>
+                    <p class="text-slate-500 text-xs leading-relaxed">工具执行结果（文件内容、命令输出、API 响应等）作为新的 observation 追加到上下文，触发下一轮感知</p>
+                  </div>
+                </div>
+              </div>
+              <!-- 循环终止条件 -->
+              <div class="bg-slate-50 rounded-lg p-2 border border-slate-200">
+                <p class="font-bold text-slate-700 text-xs mb-1">循环终止条件（任一满足即停止）：</p>
+                <div class="grid grid-cols-2 gap-1 text-xs text-slate-600">
+                  <span>✓ LLM 输出 text（非 tool_call）</span><span>✓ 达到最大迭代次数上限</span>
+                  <span>✓ 用户手动中断</span><span>✓ 工具调用连续失败超阈值</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ========== 板块四：模块通信与上下文管理 ========== -->
+          <div class="glass-card rounded-2xl p-4 overflow-hidden flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2 flex-shrink-0">
+              <div class="w-8 h-8 rounded-lg bg-teal-100 flex items-center justify-center">
+                <span class="material-symbols-outlined text-teal-600 text-xl">lan</span>
+              </div>
+              <h3 class="text-lg font-bold text-slate-800">模块通信与上下文管理</h3>
+              <span class="text-xs text-teal-600 bg-teal-50 px-2 py-0.5 rounded-full font-medium">IPC + 上下文</span>
+            </div>
+            <div class="space-y-1.5 flex-grow overflow-y-auto pr-1 min-h-0 text-sm">
+              <!-- 通信架构 -->
+              <div class="bg-teal-50/80 rounded-lg p-2.5 border border-teal-100">
+                <p class="font-bold text-teal-800 text-xs mb-1.5">进程间通信架构</p>
+                <div class="space-y-1 text-xs">
+                  <div class="flex items-center gap-2 bg-white/70 rounded p-1.5">
+                    <span class="font-bold text-teal-700 shrink-0 w-12 text-right">Gateway</span>
+                    <span class="text-teal-400">←→</span>
+                    <span class="font-bold text-teal-700 shrink-0 w-12">Agent</span>
+                    <span class="text-slate-500">子进程 stdin/stdout + IPC 管道</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-white/70 rounded p-1.5">
+                    <span class="font-bold text-teal-700 shrink-0 w-12 text-right">Agent</span>
+                    <span class="text-teal-400">←→</span>
+                    <span class="font-bold text-teal-700 shrink-0 w-12">Skills</span>
+                    <span class="text-slate-500">动态加载到 Agent 上下文中执行</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-white/70 rounded p-1.5">
+                    <span class="font-bold text-teal-700 shrink-0 w-12 text-right">Agent</span>
+                    <span class="text-teal-400">←→</span>
+                    <span class="font-bold text-teal-700 shrink-0 w-12">Nodes</span>
+                    <span class="text-slate-500">Docker 沙箱 + 文件系统 + 系统调用</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-white/70 rounded p-1.5">
+                    <span class="font-bold text-teal-700 shrink-0 w-12 text-right">Agent</span>
+                    <span class="text-teal-400">←→</span>
+                    <span class="font-bold text-teal-700 shrink-0 w-12">MCP</span>
+                    <span class="text-slate-500">标准 MCP 协议连接外部服务</span>
+                  </div>
+                </div>
+              </div>
+              <!-- 上下文管理 -->
+              <div class="bg-white/60 rounded-lg p-2.5 border border-slate-100">
+                <p class="font-bold text-slate-700 text-xs mb-1.5">上下文窗口管理策略</p>
+                <div class="space-y-1 text-xs text-slate-600">
+                  <div class="flex items-start gap-1"><span class="text-teal-600 font-bold">•</span><span><b>增量注入：</b>每轮迭代上下文自然增长，工具结果追加到消息列表</span></div>
+                  <div class="flex items-start gap-1"><span class="text-teal-600 font-bold">•</span><span><b>智能截断：</b>超出 token 限制时，保留系统 prompt + 最近 N 轮，截断中间</span></div>
+                  <div class="flex items-start gap-1"><span class="text-teal-600 font-bold">•</span><span><b>记忆摘要：</b>长对话自动生成摘要压缩，减少上下文占用</span></div>
+                  <div class="flex items-start gap-1"><span class="text-teal-600 font-bold">•</span><span><b>Sliding Window：</b>对话历史采用滑动窗口，保证最近交互的完整性</span></div>
+                </div>
+              </div>
+              <!-- 关键设计原则 -->
+              <div class="bg-gradient-to-r from-teal-50 to-blue-50 rounded-lg p-2.5 border border-teal-100">
+                <p class="font-bold text-slate-700 text-xs mb-1">架构设计原则</p>
+                <div class="grid grid-cols-2 gap-1 text-xs">
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue">▸</span><span class="text-slate-600"><b>无状态 Agent：</b>每次任务创建新进程，隔离执行</span></div>
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue">▸</span><span class="text-slate-600"><b>Gateway 唯一常驻：</b>降低资源占用</span></div>
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue">▸</span><span class="text-slate-600"><b>Skill 按需加载：</b>不预装，减少启动开销</span></div>
+                  <div class="flex items-start gap-1"><span class="text-tencent-blue">▸</span><span class="text-slate-600"><b>记忆最小注入：</b>只注入相关记忆，避免污染</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 10+11: 实战案例 — 模块协作全流程 -->
+    <!-- ============================================================ -->
+
+    <!-- CASE 1: 整理会议纪要 -->
+    <section class="slide" data-slide-type="content-case">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">实战案例：模块如何协作？</h1>
+          </div>
+          <h2 class="text-2xl font-extrabold text-slate-700 mt-1">案例一：用户说「帮我整理昨天的会议纪要」</h2>
+        </header>
+
+        <!-- Step Cards Row -->
+        <section class="flex items-center gap-2 flex-shrink-0 mb-3">
+          <!-- Step 1 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-t-4 border-t-[#0066ff] card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-6 h-6 rounded-full bg-[#0066ff] text-white text-xs flex items-center justify-center font-bold shrink-0">①</span>
+              <span class="text-xs font-bold text-[#0066ff]">消息接收</span>
+            </div>
+            <p class="text-xs text-slate-500 leading-snug">企业微信收到用户消息</p>
+            <span class="inline-block mt-1 text-[10px] text-[#0066ff]/60 font-medium bg-[#0066ff]/5 px-1.5 py-0.5 rounded">Channels 层</span>
+          </div>
+          <svg class="w-4 h-4 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Step 2 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-t-4 border-t-[#00b5d1] card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-6 h-6 rounded-full bg-[#00b5d1] text-white text-xs flex items-center justify-center font-bold shrink-0">②</span>
+              <span class="text-xs font-bold text-[#00b5d1]">路由分发</span>
+            </div>
+            <p class="text-xs text-slate-500 leading-snug">Gateway 格式化消息，检索 Memory</p>
+            <span class="inline-block mt-1 text-[10px] text-[#00b5d1]/60 font-medium bg-[#00b5d1]/5 px-1.5 py-0.5 rounded">Gateway 层</span>
+          </div>
+          <svg class="w-4 h-4 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Step 3 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-t-4 border-t-[#0052cc] card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-6 h-6 rounded-full bg-[#0052cc] text-white text-xs flex items-center justify-center font-bold shrink-0">③</span>
+              <span class="text-xs font-bold text-[#0052cc]">理解规划</span>
+            </div>
+            <p class="text-xs text-slate-500 leading-snug">Pi Agent 拆解任务：搜索→读取→总结→写入</p>
+            <span class="inline-block mt-1 text-[10px] text-[#0052cc]/60 font-medium bg-[#0052cc]/5 px-1.5 py-0.5 rounded">Agent 层</span>
+          </div>
+          <svg class="w-4 h-4 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Step 4 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-t-4 border-t-[#7c3aed] card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-6 h-6 rounded-full bg-[#7c3aed] text-white text-xs flex items-center justify-center font-bold shrink-0">④</span>
+              <span class="text-xs font-bold text-[#7c3aed]">工具执行</span>
+            </div>
+            <p class="text-xs text-slate-500 leading-snug">Glob 搜索 → Read 读取 → Write 写总结</p>
+            <span class="inline-block mt-1 text-[10px] text-[#7c3aed]/60 font-medium bg-[#7c3aed]/5 px-1.5 py-0.5 rounded">Tools + Nodes 层</span>
+          </div>
+          <svg class="w-4 h-4 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Step 5 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-t-4 border-t-[#2ba471] card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="w-6 h-6 rounded-full bg-[#2ba471] text-white text-xs flex items-center justify-center font-bold shrink-0">⑤</span>
+              <span class="text-xs font-bold text-[#2ba471]">结果返回</span>
+            </div>
+            <p class="text-xs text-slate-500 leading-snug">Gateway 返回结果，Memory 记录</p>
+            <span class="inline-block mt-1 text-[10px] text-[#2ba471]/60 font-medium bg-[#2ba471]/5 px-1.5 py-0.5 rounded">Gateway + Memory</span>
+          </div>
+        </section>
+
+        <!-- Detail Section -->
+        <section class="flex-grow min-h-0 grid grid-cols-12 gap-6">
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="material-symbols-outlined text-tencent-blue text-lg">list_alt</span>
+              <h4 class="text-lg font-bold text-slate-800">各模块详细分工</h4>
+            </div>
+            <div class="space-y-2 flex-grow overflow-auto">
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <span class="w-7 h-7 rounded-md bg-[#0066ff] text-white text-xs flex items-center justify-center font-bold mr-3 shrink-0 mt-0.5">1</span>
+                <div><p class="text-sm text-slate-700 font-bold">Channels 层</p><p class="text-xs text-slate-500">企业微信接收原始文本消息，不做任何处理，原样传递给 Gateway</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <span class="w-7 h-7 rounded-md bg-[#00b5d1] text-white text-xs flex items-center justify-center font-bold mr-3 shrink-0 mt-0.5">2</span>
+                <div><p class="text-sm text-slate-700 font-bold">Gateway 层</p><p class="text-xs text-slate-500">统一格式化消息格式，从 Memory 检索用户偏好（如文件存放位置），路由到 Pi Agent</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <span class="w-7 h-7 rounded-md bg-[#0052cc] text-white text-xs flex items-center justify-center font-bold mr-3 shrink-0 mt-0.5">3</span>
+                <div><p class="text-sm text-slate-700 font-bold">Agent 层（Pi Agent）</p><p class="text-xs text-slate-500">LLM 推理出计划：用 Glob 搜索"会议纪要"文件 → Read 读取内容 → LLM 总结要点 → Write 写回</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <span class="w-7 h-7 rounded-md bg-[#7c3aed] text-white text-xs flex items-center justify-center font-bold mr-3 shrink-0 mt-0.5">4</span>
+                <div><p class="text-sm text-slate-700 font-bold">Tools + Nodes 层</p><p class="text-xs text-slate-500">Glob 找到 meeting-notes.md → Read 读取全文 → Write 将 AI 生成的总结写入新文件</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <span class="w-7 h-7 rounded-md bg-[#2ba471] text-white text-xs flex items-center justify-center font-bold mr-3 shrink-0 mt-0.5">5</span>
+                <div><p class="text-sm text-slate-700 font-bold">Gateway + Memory 层</p><p class="text-xs text-slate-500">Gateway 把"已生成纪要总结.md"反馈给用户；Memory 自动记录本次操作偏好</p></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="material-symbols-outlined text-amber-500 text-lg">lightbulb</span>
+              <h4 class="text-lg font-bold text-slate-800">关键设计要点</h4>
+            </div>
+            <div class="grid grid-cols-1 gap-2 flex-grow">
+              <div class="bg-amber-50/80 rounded-xl p-3 border border-amber-100">
+                <p class="text-xs text-amber-800 font-bold mb-1">🔑 为什么 Gateway 必须先处理消息？</p>
+                <p class="text-xs text-amber-700">不同平台消息格式各异（微信是 XML，企微是 JSON）。Gateway 统一格式化后才交给 Agent，Agent 无需关心消息来源。</p>
+              </div>
+              <div class="bg-blue-50/80 rounded-xl p-3 border border-blue-100">
+                <p class="text-xs text-blue-800 font-bold mb-1">🧠 Agent 如何知道用什么工具？</p>
+                <p class="text-xs text-blue-700">系统提示词中列出所有可用工具（Read/Write/Edit/Bash/Glob 等），Agent 根据任务自行选择合适的工具组合。</p>
+              </div>
+              <div class="bg-green-50/80 rounded-xl p-3 border border-green-100">
+                <p class="text-xs text-green-800 font-bold mb-1">💾 Memory 什么时候被用到？</p>
+                <p class="text-xs text-green-700">Gateway 在收到消息后、交给 Agent 之前，会检索相关历史记忆一起打包进上下文。任务完成后也会自动更新记忆。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- CASE 2: 数据分析报告 — 多轮 ReAct -->
+    <section class="slide" data-slide-type="content-case">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">实战案例：多轮 ReAct 循环</h1>
+          </div>
+          <h2 class="text-2xl font-extrabold text-slate-700 mt-1">案例二：用户说「帮我生成一份销售数据分析报告」</h2>
+        </header>
+
+        <!-- ReAct Round Cards -->
+        <section class="flex items-center gap-2 flex-shrink-0 mb-3">
+          <!-- Round 1 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-l-4 border-l-product-orange card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="material-symbols-outlined text-product-orange text-lg">search</span>
+              <span class="text-sm font-bold text-slate-800">第1轮 · 搜索文件</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">感知</span><span class="text-xs text-slate-600">Gateway 接收消息，检索记忆</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">思考</span><span class="text-xs text-slate-600">Agent：「先找到原始数据文件」</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">行动</span><span class="text-xs font-medium text-product-orange">Glob → 找到 sales-2025.xlsx</span></div>
+            </div>
+          </div>
+          <svg class="w-5 h-5 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Round 2 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-l-4 border-l-business-blue card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="material-symbols-outlined text-business-blue text-lg">analytics</span>
+              <span class="text-sm font-bold text-slate-800">第2轮 · 分析数据</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">感知</span><span class="text-xs text-slate-600">观察：文件已找到，共120行</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">思考</span><span class="text-xs text-slate-600">Agent：「用 Python 分析趋势」</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">行动</span><span class="text-xs font-medium text-business-blue">Bash: python analyze.py → 统计结果</span></div>
+            </div>
+          </div>
+          <svg class="w-5 h-5 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Round 3 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-l-4 border-l-strategy-green card-shadow">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="material-symbols-outlined text-strategy-green text-lg">bar_chart</span>
+              <span class="text-sm font-bold text-slate-800">第3轮 · 生成图表</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">感知</span><span class="text-xs text-slate-600">观察：数据分析完成</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">思考</span><span class="text-xs text-slate-600">Agent：「生成可视化图表」</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">行动</span><span class="text-xs font-medium text-strategy-green">Skill: chart → 生成 sales-trend.png</span></div>
+            </div>
+          </div>
+          <svg class="w-5 h-5 text-slate-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          <!-- Round 4 -->
+          <div class="flex-1 glass-card rounded-xl p-3 border-l-4 border-l-purple-500 card-shadow" style="border-left-color: #7c3aed;">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="material-symbols-outlined text-purple-600 text-lg">description</span>
+              <span class="text-sm font-bold text-slate-800">第4轮 · 撰写报告</span>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">感知</span><span class="text-xs text-slate-600">观察：数据和图表就绪</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">思考</span><span class="text-xs text-slate-600">Agent：「组合成最终报告」</span></div>
+              <div class="flex items-center gap-1"><span class="text-[10px] text-slate-400 w-10 shrink-0">行动</span><span class="text-xs font-medium text-[#7c3aed]">Write: 销售分析报告.docx ✅</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Detail Section -->
+        <section class="flex-grow min-h-0 grid grid-cols-12 gap-6">
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="material-symbols-outlined text-tencent-blue text-lg">account_tree</span>
+              <h4 class="text-lg font-bold text-slate-800">各模块在每一轮中扮演的角色</h4>
+            </div>
+            <div class="space-y-2 flex-grow overflow-auto">
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <div class="flex flex-col items-center mr-3 shrink-0"><span class="text-[10px] text-slate-400">每轮</span><span class="w-7 h-7 rounded-md bg-slate-400 text-white text-xs flex items-center justify-center font-bold">G</span></div>
+                <div><p class="text-sm text-slate-700 font-bold">Gateway — 每轮的起点和终点</p><p class="text-xs text-slate-500">每轮开始：将上轮执行结果 + 用户原始指令重新打包 → 每轮结束：接收 Agent 输出，判断是否完成</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <div class="flex flex-col items-center mr-3 shrink-0"><span class="text-[10px] text-slate-400">每轮</span><span class="w-7 h-7 rounded-md bg-[#0052cc] text-white text-xs flex items-center justify-center font-bold">A</span></div>
+                <div><p class="text-sm text-slate-700 font-bold">Pi Agent — 每轮的大脑决策</p><p class="text-xs text-slate-500">观察上轮结果 → 判断任务是否完成 → 如未完成，规划下一步动作 → 选择调用哪个工具</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <div class="flex flex-col items-center mr-3 shrink-0"><span class="text-[10px] text-slate-400">R1-R4</span><span class="w-7 h-7 rounded-md bg-[#7c3aed] text-white text-xs flex items-center justify-center font-bold">T</span></div>
+                <div><p class="text-sm text-slate-700 font-bold">Tools / Skills — 按需加载执行</p><p class="text-xs text-slate-500">R1: Glob 工具 | R2: Bash + Python | R3: 图表 Skill 动态加载 | R4: Write 基础工具</p></div>
+              </div>
+              <div class="flex items-start bg-white/70 p-2.5 rounded-lg border border-slate-100 shadow-sm">
+                <div class="flex flex-col items-center mr-3 shrink-0"><span class="text-[10px] text-slate-400">R1+R4</span><span class="w-7 h-7 rounded-md bg-amber-500 text-white text-xs flex items-center justify-center font-bold">M</span></div>
+                <div><p class="text-sm text-slate-700 font-bold">Memory — 上下文提供者</p><p class="text-xs text-slate-500">R1: 检索"销售数据通常放在哪个文件夹" | R4: 保存"用户偏好 .docx 格式报告"</p></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="material-symbols-outlined text-amber-500 text-lg">insights</span>
+              <h4 class="text-lg font-bold text-slate-800">为什么是 ReAct 而不是一次性？</h4>
+            </div>
+            <div class="space-y-2 flex-grow">
+              <div class="bg-amber-50/80 rounded-xl p-3 border border-amber-100">
+                <p class="text-xs text-amber-800 font-bold mb-1">🔄 每一步都依赖上一步的结果</p>
+                <p class="text-xs text-amber-700">不确定文件在哪 → 先搜索 → 根据搜索结果决定下一步。无法一次性规划所有步骤。</p>
+              </div>
+              <div class="bg-blue-50/80 rounded-xl p-3 border border-blue-100">
+                <p class="text-xs text-blue-800 font-bold mb-1">🛡️ 每轮都是人机协作的机会</p>
+                <p class="text-xs text-blue-700">WorkBuddy 的"半自动"模式可以在每轮之间插入人工确认，防止 AI 执行危险操作。</p>
+              </div>
+              <div class="bg-green-50/80 rounded-xl p-3 border border-green-100">
+                <p class="text-xs text-green-800 font-bold mb-1">💡 Skills 按需加载节省 Token</p>
+                <p class="text-xs text-green-700">图表 Skill 只在第3轮才加载到上下文。如果一开始就加载所有技能，Token 消耗将大幅增加。</p>
+              </div>
+              <div class="bg-purple-50/80 rounded-xl p-3 border border-purple-100">
+                <p class="text-xs text-purple-800 font-bold mb-1">📊 4轮共涉及 6 个模块协作</p>
+                <p class="text-xs text-purple-700">Channels → Gateway → Agent → Tools/Skills → Nodes → Memory，6层架构全部参与。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 12: SKILL 架构全景 — 目录结构 / SKILL.md / 元数据 / 生命周期 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-mixed">
+      <main class="w-full h-screen flex flex-col p-8 lg:p-12 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-3 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">SKILL 架构全景</h1>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">一个 SKILL 到底是什么？——从文件结构到元数据，一文看懂</p>
+        </header>
+
+        <section class="grid grid-cols-12 gap-6 flex-grow min-h-0">
+          <!-- 左侧：目录结构可视化 -->
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-2 flex-shrink-0">
+              <span class="material-symbols-outlined text-product-orange text-2xl">folder</span>
+              <h4 class="text-lg font-bold text-slate-800">SKILL 就是「一个文件夹」</h4>
+            </div>
+            <!-- 目录树 -->
+            <div class="bg-slate-900 rounded-xl p-4 font-mono text-xs text-green-400 overflow-y-auto flex-grow min-h-0 shadow-lg">
+              <div class="text-amber-400 mb-1">📁 skills/                    ← 技能根目录</div>
+              <div class="ml-3 text-blue-400 mb-0.5">├─ 📁 <span class="text-cyan-300 font-bold">my-skill/</span>              ← 一个技能的文件夹</div>
+              <div class="ml-6 text-white mb-0.5">│  ├─ 📄 <span class="text-emerald-300 font-bold">SKILL.md</span>          ← ⭐ 核心文件：技能说明书</div>
+              <div class="ml-6 text-white mb-0.5">│  ├─ 📁 <span class="text-slate-400">scripts/</span>             ← 可执行脚本</div>
+              <div class="ml-8 text-slate-500 mb-0.5">│  │  └─ run.py</div>
+              <div class="ml-6 text-white mb-0.5">│  ├─ 📁 <span class="text-slate-400">references/</span>          ← 参考文档</div>
+              <div class="ml-8 text-slate-500 mb-0.5">│  │  └─ api-docs.md</div>
+              <div class="ml-6 text-white">│  └─ 📁 <span class="text-slate-400">assets/</span>             ← 静态资源</div>
+              <div class="ml-8 text-slate-500">│     └─ logo.png</div>
+              <div class="text-slate-500 text-xs mt-3 border-t border-slate-700 pt-2">
+                <div class="text-amber-400">💡 两种存储位置：</div>
+                <div class="mt-1"><span class="text-cyan-300">用户级</span> <span class="text-slate-500">~/.workbuddy/skills/</span></div>
+                <div><span class="text-cyan-300">项目级</span> <span class="text-slate-500">.workbuddy/skills/</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧：核心概念卡片 -->
+          <div class="col-span-7 flex flex-col min-h-0 gap-3">
+            <!-- Card 1: SKILL.md -->
+            <div class="glass-card rounded-xl p-4 border-l-4 border-l-product-orange overflow-hidden flex-shrink-0">
+              <div class="flex items-center gap-2 mb-1.5">
+                <span class="material-symbols-outlined text-product-orange text-xl">description</span>
+                <h4 class="text-base font-bold text-slate-800">SKILL.md — 技能说明书</h4>
+              </div>
+              <p class="text-sm text-slate-600 leading-relaxed mb-2">一个 Markdown 文件，包含两大部分：<b>元数据（YAML frontmatter）</b>+ <b>指令正文（Markdown body）</b>。当 Agent 调用 Skill 工具时，这个文件的内容会被加载到 Agent 的上下文中。</p>
+              <div class="bg-slate-50 rounded-lg p-2.5 font-mono text-xs text-slate-700 leading-relaxed overflow-x-auto">
+                <span class="text-slate-400">---</span><br>
+                <span class="text-product-orange">name</span>: <span class="text-emerald-600">"my-skill"</span><br>
+                <span class="text-product-orange">description</span>: <span class="text-emerald-600">"一句话描述这个技能做什么"</span><br>
+                <span class="text-slate-400">---</span><br>
+                <br>
+                <span class="text-slate-500"># 技能指令</span><br>
+                <span class="text-slate-600">当用户说 X 时，你应该做 Y...</span>
+              </div>
+            </div>
+
+            <!-- Card 2: 关键概念 -->
+            <div class="grid grid-cols-1 gap-3 flex-grow min-h-0">
+              <div class="glass-card rounded-xl p-3">
+                <div class="flex items-center gap-2 mb-2">
+                  <span class="material-symbols-outlined text-business-blue text-xl">dns</span>
+                  <h4 class="text-sm font-bold text-slate-800">元数据字段（YAML Frontmatter）</h4>
+                </div>
+                <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">name:</span><span class="text-slate-600">技能唯一标识（必填）</span></div>
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">description:</span><span class="text-slate-600">触发条件描述（必填）</span></div>
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">version:</span><span class="text-slate-600">版本号，如 "1.0.0"</span></div>
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">author:</span><span class="text-slate-600">创建者名称</span></div>
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">tags:</span><span class="text-slate-600">分类标签，如 ["pdf", "markdown"]</span></div>
+                  <div class="flex items-start gap-2"><span class="text-tencent-blue font-bold whitespace-nowrap">license:</span><span class="text-slate-600">开源协议，如 "MIT"</span></div>
+                </div>
+              </div>
+              <div class="glass-card rounded-xl p-3">
+                <div class="flex items-center gap-2 mb-2">
+                  <span class="material-symbols-outlined text-strategy-green text-xl">account_tree</span>
+                  <h4 class="text-sm font-bold text-slate-800">两种目录层级</h4>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <div class="bg-green-50 rounded-lg p-2.5 border border-green-100">
+                    <p class="text-strategy-green font-bold mb-1">用户级</p>
+                    <p class="text-slate-600 leading-relaxed">跨所有项目可用<br><code class="bg-white px-1.5 py-0.5 rounded text-xs mt-1 block">~/.workbuddy/skills/</code></p>
+                  </div>
+                  <div class="bg-blue-50 rounded-lg p-2.5 border border-blue-100">
+                    <p class="text-business-blue font-bold mb-1">项目级</p>
+                    <p class="text-slate-600 leading-relaxed">仅当前项目可用<br><code class="bg-white px-1.5 py-0.5 rounded text-xs mt-1 block">.workbuddy/skills/</code></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: 生命周期 -->
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <div class="flex items-center gap-2 mb-1.5">
+                <span class="material-symbols-outlined text-amber-500 text-lg">replay</span>
+                <h4 class="text-sm font-bold text-slate-800">SKILL 五大生命周期阶段</h4>
+              </div>
+              <div class="flex items-center justify-between flex-wrap gap-1">
+                <div class="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg text-xs font-bold text-amber-700">① 安装</div>
+                <span class="text-slate-300 text-xs">→</span>
+                <div class="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg text-xs font-bold text-amber-700">② 发现</div>
+                <span class="text-slate-300 text-xs">→</span>
+                <div class="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg text-xs font-bold text-amber-700">③ 加载</div>
+                <span class="text-slate-300 text-xs">→</span>
+                <div class="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg text-xs font-bold text-amber-700">④ 执行</div>
+                <span class="text-slate-300 text-xs">→</span>
+                <div class="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg text-xs font-bold text-amber-700">⑤ 累积/反思</div>
+              </div>
+              <div class="grid grid-cols-5 gap-1 mt-1.5 text-xs text-slate-500">
+                <span class="text-center">存到 skills/ 目录</span>
+                <span class="text-center">系统扫描目录发现新技能</span>
+                <span class="text-center">Agent 调用 Skill 工具</span>
+                <span class="text-center">执行 SKILL.md 中的指令</span>
+                <span class="text-center">保存成功经验为新技能</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 13: SKILL 调用原理与生命周期 — 发现→加载→执行→累积→反思→修正 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-2">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">SKILL 调用原理与生命周期</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">深度解析</span>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">从发现到执行再到沉淀 — 一个 SKILL 的完整生命周期</p>
+        </header>
+
+        <!-- 主流程：6步水平流程图 -->
+        <div class="flex items-center justify-between mb-3 flex-shrink-0 px-2">
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-product-orange/10 border-2 border-product-orange flex items-center justify-center">
+              <span class="material-symbols-outlined text-product-orange text-2xl">search</span>
+            </div>
+            <span class="text-xs font-bold text-product-orange">① 发现</span>
+            <span class="text-xs text-slate-400">扫描目录</span>
+          </div>
+          <div class="flex items-center">
+            <svg class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </div>
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-business-blue/10 border-2 border-business-blue flex items-center justify-center">
+              <span class="material-symbols-outlined text-business-blue text-2xl">download</span>
+            </div>
+            <span class="text-xs font-bold text-business-blue">② 加载</span>
+            <span class="text-xs text-slate-400">读取 SKILL.md</span>
+          </div>
+          <div class="flex items-center">
+            <svg class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </div>
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-strategy-green/10 border-2 border-strategy-green flex items-center justify-center">
+              <span class="material-symbols-outlined text-strategy-green text-2xl">play_circle</span>
+            </div>
+            <span class="text-xs font-bold text-strategy-green">③ 执行</span>
+            <span class="text-xs text-slate-400">按指令操作</span>
+          </div>
+          <div class="flex items-center">
+            <svg class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </div>
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-purple-500/10 border-2 border-purple-500 flex items-center justify-center">
+              <span class="material-symbols-outlined text-purple-500 text-2xl">save</span>
+            </div>
+            <span class="text-xs font-bold text-purple-500">④ 累积</span>
+            <span class="text-xs text-slate-400">保存经验</span>
+          </div>
+          <div class="flex items-center">
+            <svg class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </div>
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/10 border-2 border-amber-500 flex items-center justify-center">
+              <span class="material-symbols-outlined text-amber-500 text-2xl">lightbulb</span>
+            </div>
+            <span class="text-xs font-bold text-amber-500">⑤ 反思</span>
+            <span class="text-xs text-slate-400">回顾优化</span>
+          </div>
+          <div class="flex items-center">
+            <svg class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </div>
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-14 h-14 rounded-2xl bg-rose-500/10 border-2 border-rose-500 flex items-center justify-center">
+              <span class="material-symbols-outlined text-rose-500 text-2xl">edit</span>
+            </div>
+            <span class="text-xs font-bold text-rose-500">⑥ 修正</span>
+            <span class="text-xs text-slate-400">更新改进</span>
+          </div>
+        </div>
+
+        <!-- 详细说明 3x2 Grid -->
+        <section class="grid grid-cols-3 grid-rows-2 gap-3 flex-grow min-h-0">
+          <!-- 发现 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-product-orange overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-product-orange text-sm mb-1.5 flex-shrink-0">① 发现 — 目录扫描</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>系统启动时扫描 <code class="bg-slate-100 px-1 rounded">~/.workbuddy/skills/</code> 和 <code class="bg-slate-100 px-1 rounded">.workbuddy/skills/</code></p>
+              <p>解析每个子目录中的 SKILL.md 的 YAML frontmatter</p>
+              <p>提取 <b>name + description</b> 构建「技能目录」（只含名称和描述，不含指令正文）</p>
+              <p class="text-product-orange font-medium">🔑 目录被注入系统 prompt，Agent 看得到有哪些技能可用</p>
+            </div>
+          </div>
+          <!-- 加载 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-business-blue overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-business-blue text-sm mb-1.5 flex-shrink-0">② 加载 — 按需读取</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>Agent 判断需要某个技能 → 调用 <code class="bg-slate-100 px-1 rounded">Skill</code> 工具</p>
+              <p>系统读取完整的 SKILL.md 文件内容（包括指令正文）</p>
+              <p><b>注入到 Agent 的上下文中</b>，成为 Agent 的"临时知识"</p>
+              <p class="text-business-blue font-medium">🔑 只在需要时才加载完整内容，大幅节省 Token！</p>
+            </div>
+          </div>
+          <!-- 执行 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-strategy-green overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-strategy-green text-sm mb-1.5 flex-shrink-0">③ 执行 — 按指令操作</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>Agent 遵循 SKILL.md 中的指令逐步操作</p>
+              <p>可引用 <code class="bg-slate-100 px-1 rounded">scripts/</code> 中的脚本、<code class="bg-slate-100 px-1 rounded">references/</code> 中的文档</p>
+              <p>执行过程使用 Agent 自身的工具（Read/Write/Bash 等）</p>
+              <p class="text-strategy-green font-medium">🔑 SKILL 不是独立的程序，是指令 + Agent 能力的组合</p>
+            </div>
+          </div>
+          <!-- 累积 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-purple-500 overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-purple-500 text-sm mb-1.5 flex-shrink-0">④ 累积 — 沉淀经验</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>完成 8+ 步操作或解决棘手问题后，<b>强制保存为 SKILL</b></p>
+              <p>使用 SkillManage 工具创建新技能文件</p>
+              <p>记录：<b>完整步骤、依赖版本、踩坑经验</b></p>
+              <p class="text-purple-500 font-medium">🔑 「如果别人也要从头摸索一次，就值得保存」</p>
+            </div>
+          </div>
+          <!-- 反思 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-amber-500 overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-amber-500 text-sm mb-1.5 flex-shrink-0">⑤ 反思 — 自我审查</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>每次使用已有 SKILL 后，<b>必须反思</b>：</p>
+              <p>✓ 技能是否过时？✓ 指令是否准确？</p>
+              <p>✓ 有无更好的做法？✓ 是否遗漏关键步骤？</p>
+              <p class="text-amber-500 font-medium">🔑 不反思的技能会变成"技术债"</p>
+            </div>
+          </div>
+          <!-- 修正 -->
+          <div class="glass-card rounded-xl p-3 border-t-4 border-t-rose-500 overflow-hidden flex flex-col min-h-0">
+            <h4 class="font-bold text-rose-500 text-sm mb-1.5 flex-shrink-0">⑥ 修正 — 即时更新</h4>
+            <div class="text-xs text-slate-600 space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0">
+              <p>发现问题 <b>立刻用 SkillManage 更新</b>，不问用户、不推迟</p>
+              <p>修复错别字、过时信息、错误工具名、缺失步骤等</p>
+              <p><b>只修正自己创建的技能</b>（agent_created: true）</p>
+              <p class="text-rose-500 font-medium">🔑 "发现问题不修 = 埋坑给未来的自己"</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 14: SKILL 编写实战（上）— 完整案例展示与结构分析 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-mixed">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-9 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-2 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-0.5">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-2xl font-bold italic text-tencent-blue tracking-tight">SKILL 编写实战：完整案例展示</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">上篇</span>
+          </div>
+          <p class="text-base text-slate-500 font-medium">以一个真实的 "Markdown 转 PDF" 技能为例，逐行拆解 SKILL.md 的完整结构</p>
+        </header>
+
+        <section class="grid grid-cols-12 gap-4 flex-grow min-h-0">
+          <!-- 左侧：完整 SKILL.md 代码 -->
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-2 mb-1.5 flex-shrink-0">
+              <span class="material-symbols-outlined text-product-orange text-lg">description</span>
+              <h4 class="text-sm font-bold text-slate-800">完整的 SKILL.md 文件</h4>
+              <span class="text-xs text-slate-400">~/.workbuddy/skills/md-to-pdf/SKILL.md</span>
+            </div>
+            <div class="bg-slate-900 rounded-xl p-3 font-mono text-xs leading-relaxed overflow-y-auto flex-grow min-h-0 shadow-lg">
+              <div class="text-slate-500 italic mb-1"># ── YAML Frontmatter（元数据区）──</div>
+              <div><span class="text-slate-400">---</span></div>
+              <div><span class="text-product-orange">name</span>: <span class="text-emerald-400">"md-to-pdf-cjk"</span></div>
+              <div><span class="text-product-orange">description</span>: <span class="text-emerald-400">"Convert Markdown files to professional</span></div>
+              <div class="ml-2"><span class="text-emerald-400">PDF documents with full CJK (Chinese/</span></div>
+              <div class="ml-2"><span class="text-emerald-400">Japanese/Korean) support. Uses reportlab</span></div>
+              <div class="ml-2"><span class="text-emerald-400">for reliable rendering."</span></div>
+              <div><span class="text-product-orange">version</span>: <span class="text-emerald-400">"1.0.0"</span></div>
+              <div><span class="text-product-orange">author</span>: <span class="text-emerald-400">"WorkBuddy Team"</span></div>
+              <div><span class="text-product-orange">tags</span>: <span class="text-emerald-400">[pdf, markdown, converter, cjk, document]</span></div>
+              <div><span class="text-product-orange">license</span>: <span class="text-emerald-400">"MIT"</span></div>
+              <div><span class="text-product-orange">dependencies</span>: <span class="text-emerald-400">[python, reportlab, markdown]</span></div>
+              <div><span class="text-slate-400">---</span></div>
+              <div class="mt-2 text-slate-500 italic mb-1"># ── 指令正文（Markdown Body）──</div>
+              <div><span class="text-amber-400"># Markdown to PDF Converter (CJK)</span></div>
+              <div></div>
+              <div><span class="text-cyan-300">## 触发条件</span></div>
+              <div><span class="text-slate-300">当用户说"转PDF""markdown to pdf""生成PDF"</span></div>
+              <div><span class="text-slate-300">"导出为PDF""md to pdf"时触发此技能。</span></div>
+              <div></div>
+              <div><span class="text-cyan-300">## 前置要求</span></div>
+              <div><span class="text-slate-300">1. 确保已安装 Python 依赖：</span></div>
+              <div><span class="text-slate-400">   pip install reportlab markdown</span></div>
+              <div><span class="text-slate-300">2. 确保系统有中文字体（或使用内置回退字体）</span></div>
+              <div></div>
+              <div><span class="text-cyan-300">## 执行流程</span></div>
+              <div><span class="text-slate-300">1. 读取用户指定的 Markdown 文件</span></div>
+              <div><span class="text-slate-300">2. 使用 scripts/convert.py 进行转换</span></div>
+              <div><span class="text-slate-300">3. 生成 PDF 输出到同级目录</span></div>
+              <div><span class="text-slate-300">4. 向用户反馈输出文件路径和文件大小</span></div>
+              <div></div>
+              <div><span class="text-cyan-300">## 转换脚本</span></div>
+              <div><span class="text-slate-300">使用 `scripts/convert.py` 进行转换，命令格式：</span></div>
+              <div><span class="text-slate-400">  python scripts/convert.py &lt;input.md&gt; [output.pdf]</span></div>
+              <div></div>
+              <div><span class="text-cyan-300">## 错误处理</span></div>
+              <div><span class="text-slate-300">- 缺少依赖 → 提示安装命令</span></div>
+              <div><span class="text-slate-300">- 文件不存在 → 提示用户检查路径</span></div>
+              <div><span class="text-slate-300">- PDF 生成失败 → 显示错误日志，建议排查</span></div>
+            </div>
+          </div>
+
+          <!-- 右侧：结构分析 -->
+          <div class="col-span-5 flex flex-col min-h-0 gap-2">
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span class="material-symbols-outlined text-business-blue text-lg">analytics</span>
+              <h4 class="text-sm font-bold text-slate-800">逐层结构分析</h4>
+            </div>
+            <div class="space-y-1.5 overflow-y-auto flex-grow min-h-0 pr-1">
+              <!-- 分析1: 元数据 -->
+              <div class="bg-amber-50/80 rounded-lg p-2.5 border border-amber-100">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="w-5 h-5 rounded bg-amber-400 text-white flex items-center justify-center text-xs font-bold">1</span>
+                  <span class="font-bold text-amber-800 text-xs">YAML Frontmatter 元数据</span>
+                </div>
+                <div class="text-xs text-amber-700 space-y-0.5">
+                  <p>• <b>name</b> — 系统唯一标识，不可重复</p>
+                  <p>• <b>description</b> — Agent 用它判断是否调用此技能，<b>最关键字段</b></p>
+                  <p>• <b>version</b> — 语义化版本号，便于追踪迭代</p>
+                  <p>• <b>tags</b> — 分类检索，帮助 marketplace 发现</p>
+                  <p>• <b>dependencies</b> — 声明依赖，便于自动安装</p>
+                </div>
+              </div>
+              <!-- 分析2: 触发条件 -->
+              <div class="bg-blue-50/80 rounded-lg p-2.5 border border-blue-100">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="w-5 h-5 rounded bg-business-blue text-white flex items-center justify-center text-xs font-bold">2</span>
+                  <span class="font-bold text-blue-800 text-xs">触发条件定义</span>
+                </div>
+                <p class="text-xs text-blue-700">列出所有用户可能说的触发短语，Agent 匹配后才加载完整指令。写得越全面，命中率越高。</p>
+              </div>
+              <!-- 分析3: 前置要求 -->
+              <div class="bg-purple-50/80 rounded-lg p-2.5 border border-purple-100">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="w-5 h-5 rounded bg-purple-500 text-white flex items-center justify-center text-xs font-bold">3</span>
+                  <span class="font-bold text-purple-800 text-xs">前置要求与环境准备</span>
+                </div>
+                <p class="text-xs text-purple-700">明确列出 Python 包依赖和系统要求。Agent 执行前会先检查并自动安装缺失依赖。</p>
+              </div>
+              <!-- 分析4: 执行流程 -->
+              <div class="bg-strategy-green/10 rounded-lg p-2.5 border border-green-100">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="w-5 h-5 rounded bg-strategy-green text-white flex items-center justify-center text-xs font-bold">4</span>
+                  <span class="font-bold text-green-800 text-xs">执行流程（核心指令）</span>
+                </div>
+                <p class="text-xs text-green-700">编号步骤告诉 Agent "先做什么、再做什么"。每个步骤应具体可执行，避免模糊描述。</p>
+              </div>
+              <!-- 分析5: 错误处理 -->
+              <div class="bg-rose-50/80 rounded-lg p-2.5 border border-rose-100">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="w-5 h-5 rounded bg-rose-500 text-white flex items-center justify-center text-xs font-bold">5</span>
+                  <span class="font-bold text-rose-800 text-xs">错误处理与边界情况</span>
+                </div>
+                <p class="text-xs text-rose-700">预判常见失败场景并给出处理建议。好的 SKILL 能优雅处理异常，而不是直接崩溃。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 15: SKILL 编写实战（中·上）— 从零创建流程：规划与配置 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-7 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-3 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-0.5">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-2xl font-bold italic text-tencent-blue tracking-tight">SKILL 编写实战：从零创建流程</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">中篇·上</span>
+          </div>
+          <p class="text-base text-slate-500 font-medium">手把手创建 md-to-pdf 技能 — 第 1~3 步：规划用途、搭建目录、编写核心指令</p>
+        </header>
+
+        <section class="flex-grow grid gap-2.5 min-h-0" style="grid-template-rows: auto auto 1fr;">
+          <!-- Step 1 -->
+          <div class="flex items-start gap-3 bg-white/60 rounded-xl p-2.5 border border-slate-100 shadow-sm overflow-hidden min-h-0">
+            <div class="w-8 h-8 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-sm shrink-0">1</div>
+            <div class="flex-grow min-w-0">
+              <div class="flex items-center gap-2 mb-0.5">
+                <h4 class="font-bold text-slate-800 text-xs">确定技能用途与触发条件</h4>
+                <span class="text-[10px] text-product-orange bg-product-orange/10 px-1.5 py-0.5 rounded-full">规划</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-[11px]">
+                <div class="bg-product-orange/5 rounded-lg p-2 border border-product-orange/20">
+                  <p class="font-bold text-product-orange mb-0.5">做什么？</p>
+                  <p class="text-slate-600">Markdown → PDF（支持中文）</p>
+                </div>
+                <div class="bg-business-blue/5 rounded-lg p-2 border border-business-blue/20">
+                  <p class="font-bold text-business-blue mb-0.5">何时触发？</p>
+                  <p class="text-slate-600">"转PDF" "导出为PDF" "md to pdf"</p>
+                </div>
+                <div class="bg-strategy-green/5 rounded-lg p-2 border border-strategy-green/20">
+                  <p class="font-bold text-strategy-green mb-0.5">需要什么？</p>
+                  <p class="text-slate-600">Python + reportlab + 中文字体</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="flex items-start gap-3 bg-white/60 rounded-xl p-2.5 border border-slate-100 shadow-sm overflow-hidden min-h-0">
+            <div class="w-8 h-8 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-sm shrink-0">2</div>
+            <div class="flex-grow min-w-0">
+              <div class="flex items-center gap-2 mb-0.5">
+                <h4 class="font-bold text-slate-800 text-xs">创建目录结构</h4>
+                <span class="text-[10px] text-business-blue bg-business-blue/10 px-1.5 py-0.5 rounded-full">搭骨架</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="bg-slate-900 rounded-lg p-2 font-mono text-[11px] text-green-400">
+                  <span class="text-amber-400">mkdir -p</span> ~/.workbuddy/skills/<span class="text-cyan-300 font-bold">md-to-pdf/scripts/</span><br>
+                  <span class="text-amber-400">mkdir -p</span> ~/.workbuddy/skills/<span class="text-cyan-300 font-bold">md-to-pdf/references/</span><br>
+                  <span class="text-amber-400">mkdir -p</span> ~/.workbuddy/skills/<span class="text-cyan-300 font-bold">md-to-pdf/assets/</span>
+                </div>
+                <div class="bg-slate-50 rounded-lg p-2 border border-slate-200 text-[11px] text-slate-600">
+                  <p class="font-bold text-slate-700 mb-1">📁 目录结构：</p>
+                  <div class="font-mono text-[11px] space-y-0.5">
+                    <div class="text-amber-600 font-bold">md-to-pdf/</div>
+                    <div class="ml-2 text-slate-500">├─ SKILL.md</div>
+                    <div class="ml-2 text-slate-500">├─ scripts/</div>
+                    <div class="ml-4 text-slate-400">│  └─ convert.py</div>
+                    <div class="ml-2 text-slate-500">├─ references/</div>
+                    <div class="ml-4 text-slate-400">│  └─ api-docs.md</div>
+                    <div class="ml-2 text-slate-500">└─ assets/</div>
+                    <div class="ml-4 text-slate-400">   └─ fonts/</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 3 -->
+          <div class="flex items-start gap-3 bg-white/60 rounded-xl p-2.5 border border-slate-100 shadow-sm overflow-hidden min-h-0">
+            <div class="w-8 h-8 rounded-full bg-strategy-green text-white flex items-center justify-center font-bold text-sm shrink-0">3</div>
+            <div class="flex-grow min-w-0 overflow-y-auto pr-1 flex flex-col">
+              <div class="flex items-center gap-2 mb-0.5 flex-shrink-0">
+                <h4 class="font-bold text-slate-800 text-xs">编写 SKILL.md（核心！）</h4>
+                <span class="text-[10px] text-strategy-green bg-strategy-green/10 px-1.5 py-0.5 rounded-full">写指令</span>
+              </div>
+              <p class="text-[11px] text-slate-600 leading-snug mb-1.5 flex-shrink-0">上页展示了完整内容。关键原则：<b class="text-strategy-green">description 写清楚触发词 → 前置要求列出所有依赖 → 执行流程编号分步 → 错误处理预判异常</b></p>
+              <div class="grid grid-cols-2 gap-2 text-[11px] flex-shrink-0">
+                <div class="bg-amber-50 rounded-lg p-2 border border-amber-100">
+                  <span class="font-bold text-amber-800 text-xs block mb-0.5">✅ DO（好的写法）</span>
+                  <div class="text-amber-700 space-y-0.5">
+                    <div>• "读取用户指定的 .md 文件"</div>
+                    <div>• "先检查依赖，缺少则提示安装"</div>
+                    <div>• "生成后显示文件路径和大小"</div>
+                    <div>• "用 1→2→3 编号步骤，清晰有序"</div>
+                  </div>
+                </div>
+                <div class="bg-rose-50 rounded-lg p-2 border border-rose-100">
+                  <span class="font-bold text-rose-800 text-xs block mb-0.5">❌ DON'T（避免的写法）</span>
+                  <div class="text-rose-700 space-y-0.5">
+                    <div>• "把文件转成 PDF"（太模糊）</div>
+                    <div>• "用合适的方法处理"（无指导意义）</div>
+                    <div>• 不写错误处理（遇到问题就卡死）</div>
+                    <div>• 跳过前置要求（缺依赖跑不起来）</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 16: SKILL 编写实战（中·下）— 从零创建流程：编码与验证 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-7 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-3 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-0.5">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-2xl font-bold italic text-tencent-blue tracking-tight">SKILL 编写实战：从零创建流程</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">中篇·下</span>
+          </div>
+          <p class="text-base text-slate-500 font-medium">手把手创建 md-to-pdf 技能 — 第 4~5 步：编写转换脚本、安装依赖并验证</p>
+        </header>
+
+        <section class="flex-grow grid gap-2.5 min-h-0" style="grid-template-rows: 1fr auto;">
+          <!-- Step 4 -->
+          <div class="flex items-start gap-3 bg-white/60 rounded-xl p-2.5 border border-slate-100 shadow-sm overflow-hidden min-h-0">
+            <div class="w-8 h-8 rounded-full bg-purple-500 text-white flex items-center justify-center font-bold text-sm shrink-0">4</div>
+            <div class="flex-grow min-w-0 flex flex-col overflow-hidden">
+              <div class="flex items-center gap-2 mb-0.5 flex-shrink-0">
+                <h4 class="font-bold text-slate-800 text-xs">编写 scripts/convert.py — 核心转换逻辑</h4>
+                <span class="text-[10px] text-purple-500 bg-purple-50 px-1.5 py-0.5 rounded-full">写脚本</span>
+              </div>
+              <div class="bg-slate-900 rounded-lg p-2 font-mono text-[11px] text-green-400 leading-relaxed overflow-auto flex-grow">
+                <span class="text-slate-500"># scripts/convert.py</span><br>
+                <span class="text-purple-400">import</span> sys, os<br>
+                <span class="text-purple-400">from</span> markdown <span class="text-purple-400">import</span> markdown<br>
+                <span class="text-purple-400">from</span> reportlab.pdfgen <span class="text-purple-400">import</span> canvas<br>
+                <span class="text-purple-400">from</span> reportlab.lib.pagesizes <span class="text-purple-400">import</span> A4<br>
+                <span class="text-purple-400">from</span> reportlab.pdfbase <span class="text-purple-400">import</span> pdfmetrics<br>
+                <span class="text-purple-400">from</span> reportlab.pdfbase.ttfonts <span class="text-purple-400">import</span> TTFont<br><br>
+                <span class="text-slate-500"># ① 注册中文字体 —— 解决 CJK 乱码的关键</span><br>
+                font_path = <span class="text-emerald-400">"assets/fonts/NotoSansSC-Regular.ttf"</span><br>
+                pdfmetrics.registerFont(TTFont(<span class="text-emerald-400">'NotoSansSC'</span>, font_path))<br><br>
+                <span class="text-slate-500"># ② 读取 Markdown → ③ 转换 HTML → ④ 渲染 PDF</span><br>
+                <span class="text-amber-400">def</span> <span class="text-cyan-300">convert</span>(input_path, output_path):<br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span><span class="text-slate-500"># 读取 + 解析 markdown 内容</span><br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span><span class="text-slate-500"># 创建 PDF canvas，设置页面为 A4</span><br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span>c = canvas.Canvas(output_path, pagesize=A4)<br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span>c.setFont(<span class="text-emerald-400">"NotoSansSC"</span>, 12)<br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span><span class="text-slate-500"># 逐行写入 PDF（支持标题/正文/代码块）</span><br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span>c.save()<br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span><span class="text-amber-400">return</span> output_path<br><br>
+                <span class="text-amber-400">if</span> __name__ == <span class="text-emerald-400">"__main__"</span>:<br>
+                <span class="text-slate-400">&nbsp;&nbsp;&nbsp;&nbsp;</span>convert(sys.argv[1], sys.argv[2] <span class="text-amber-400">or</span> <span class="text-emerald-400">"output.pdf"</span>)
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 5 -->
+          <div class="flex items-start gap-3 bg-white/60 rounded-xl p-2.5 border border-slate-100 shadow-sm overflow-hidden min-h-0">
+            <div class="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center font-bold text-sm shrink-0">5</div>
+            <div class="flex-grow min-w-0">
+              <div class="flex items-center gap-2 mb-0.5 flex-shrink-0">
+                <h4 class="font-bold text-slate-800 text-xs">依赖安装与首测验证</h4>
+                <span class="text-[10px] text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded-full">验证</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-[11px]">
+                <div class="bg-white rounded-lg p-2 border border-slate-200 shadow-sm">
+                  <div class="flex items-center gap-1.5 mb-1">
+                    <span class="material-symbols-outlined text-rose-500 text-sm">build</span>
+                    <p class="font-bold text-slate-700">安装依赖</p>
+                  </div>
+                  <code class="bg-slate-100 px-2 py-1 rounded text-[11px] block mb-1">pip install reportlab markdown</code>
+                  <p class="text-[10px] text-slate-500">确保 Python 环境有核心库</p>
+                </div>
+                <div class="bg-white rounded-lg p-2 border border-slate-200 shadow-sm">
+                  <div class="flex items-center gap-1.5 mb-1">
+                    <span class="material-symbols-outlined text-strategy-green text-sm">play_circle</span>
+                    <p class="font-bold text-slate-700">功能首测</p>
+                  </div>
+                  <code class="bg-slate-100 px-2 py-1 rounded text-[11px] block mb-1">python scripts/convert.py test.md</code>
+                  <p class="text-[10px] text-slate-500">确认 PDF 中文无乱码</p>
+                </div>
+                <div class="bg-white rounded-lg p-2 border border-slate-200 shadow-sm">
+                  <div class="flex items-center gap-1.5 mb-1">
+                    <span class="material-symbols-outlined text-amber-500 text-sm">psychology</span>
+                    <p class="font-bold text-slate-700">集成测试</p>
+                  </div>
+                  <p class="bg-amber-50 px-2 py-0.5 rounded text-[11px] text-amber-800 font-medium">"帮我把 test.md 转成 PDF"</p>
+                  <p class="text-[10px] text-slate-500 mt-0.5">Agent 自动发现新技能</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 17: SKILL 编写实战（下·上）— 迭代实战：文件级变更详解 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-5 lg:p-8 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-1.5 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-0.5">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-xl font-bold italic text-tencent-blue tracking-tight">迭代实战：文件级变更详解</h1>
+            <span class="text-xs bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">下篇·上</span>
+          </div>
+          <p class="text-sm text-slate-500 font-medium">好技能是改出来的 — 展示每个版本<b>改了哪些文件、改了哪些内容</b>，学会迭代技巧</p>
+        </header>
+
+        <section class="grid grid-cols-3 gap-2.5 flex-grow min-h-0">
+          <!-- =====  v1.0 ===== -->
+          <div class="glass-card rounded-xl p-2.5 flex flex-col min-h-0 border-t-4 border-t-product-orange overflow-hidden">
+            <div class="flex items-center gap-2 mb-1.5 flex-shrink-0">
+              <span class="w-6 h-6 rounded-full bg-product-orange text-white flex items-center justify-center text-xs font-bold">v1</span>
+              <h4 class="text-xs font-bold text-slate-800">初版：最小可用</h4>
+              <span class="text-[10px] text-slate-400 ml-auto">初始创建</span>
+            </div>
+            <!-- 文件树 -->
+            <div class="bg-slate-900 rounded-lg p-1.5 font-mono text-[10px] mb-1.5 flex-shrink-0">
+              <div class="text-amber-400">md-to-pdf/</div>
+              <div class="ml-2"><span class="text-yellow-300">●</span> <span class="text-white font-bold">SKILL.md</span> <span class="text-slate-500">← 只有这一个文件</span></div>
+            </div>
+            <!-- 问题 -->
+            <div class="bg-amber-50/80 rounded-lg p-1.5 border border-amber-100 mb-1.5 flex-shrink-0">
+              <p class="text-[10px] font-bold text-amber-800 mb-0.5">测试暴露的问题</p>
+              <div class="text-[10px] text-amber-700 space-y-0.5">
+                <div>❌ 中文输出为方块 □□□</div>
+                <div>❌ 没有错误处理，缺依赖就崩溃</div>
+                <div>❌ 只支持单个文件</div>
+              </div>
+            </div>
+            <!-- 根因 -->
+            <div class="bg-product-orange/5 rounded-lg p-1.5 border border-product-orange/20 flex-shrink-0">
+              <p class="text-[10px] font-bold text-product-orange mb-0.5">根因分析</p>
+              <div class="text-[10px] text-slate-600 space-y-0.5">
+                <div><span class="font-bold text-product-orange">SKILL.md:</span> 没指定中文字体要求</div>
+                <div><span class="font-bold text-product-orange">SKILL.md:</span> 没写 dependencies 和错误处理说明</div>
+                <div><span class="font-bold text-product-orange">convert.py:</span> 直接用默认英文字体</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =====  v2.0 ===== -->
+          <div class="glass-card rounded-xl p-2.5 flex flex-col min-h-0 border-t-4 border-t-business-blue overflow-hidden">
+            <div class="flex items-center gap-2 mb-1.5 flex-shrink-0">
+              <span class="w-6 h-6 rounded-full bg-business-blue text-white flex items-center justify-center text-xs font-bold">v2</span>
+              <h4 class="text-xs font-bold text-slate-800">完善：修复核心问题</h4>
+              <span class="text-[10px] text-slate-400 ml-auto">第 1 轮迭代</span>
+            </div>
+            <!-- 文件树 — 标注变更 -->
+            <div class="bg-slate-900 rounded-lg p-1.5 font-mono text-[10px] mb-1.5 flex-shrink-0">
+              <div class="text-amber-400">md-to-pdf/</div>
+              <div class="ml-2"><span class="text-yellow-300">●</span> <span class="text-white font-bold">SKILL.md</span> <span class="text-green-400">← 修改</span></div>
+              <div class="ml-2 text-slate-600">├─ scripts/</div>
+              <div class="ml-4"><span class="text-yellow-300">●</span> <span class="text-white font-bold">convert.py</span> <span class="text-green-400">← 修改</span></div>
+              <div class="ml-2 text-slate-600">├─ references/</div>
+              <div class="ml-4"><span class="text-green-400">●</span> <span class="text-green-400">api-docs.md</span> <span class="text-green-400">← 新增</span></div>
+              <div class="ml-2 text-slate-600">└─ assets/fonts/</div>
+              <div class="ml-4"><span class="text-green-400">●</span> <span class="text-green-400">NotoSansSC.ttf</span> <span class="text-green-400">← 新增</span></div>
+            </div>
+            <!-- 改动明细 -->
+            <div class="space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0 text-[10px]">
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-business-blue mb-0.5 text-[10px]">📝 SKILL.md 改了什么</p>
+                <div class="text-slate-600 space-y-0.5">
+                  <div><span class="font-bold">+</span> frontmatter 新增 <code class="bg-blue-50 px-0.5 rounded text-blue-700">dependencies: python, reportlab, markdown</code></div>
+                  <div><span class="font-bold">+</span> body 新增「中文字体注册」步骤（第 1 步改为字体处理）</div>
+                  <div><span class="font-bold">+</span> body 新增「错误处理」章节，列出 3 种异常场景</div>
+                </div>
+              </div>
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-purple-600 mb-0.5 text-[10px]">🐍 convert.py 改了什么</p>
+                <div class="text-slate-600 space-y-0.5">
+                  <div><span class="font-bold">+</span> 顶部新增字体注册代码块（pdfmetrics + TTFont）</div>
+                  <div><span class="font-bold">+</span> 函数内添加 try/except 包裹转换逻辑</div>
+                </div>
+              </div>
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-strategy-green mb-0.5 text-[10px]">📦 新增了什么</p>
+                <div class="text-slate-600 space-y-0.5">
+                  <div>+ references/api-docs.md（reportlab API 参考）</div>
+                  <div>+ assets/fonts/NotoSansSC-Regular.ttf</div>
+                </div>
+              </div>
+              <div class="bg-business-blue/5 rounded-lg p-1.5 border border-business-blue/20">
+                <p class="font-bold text-business-blue text-[10px] mb-0.5">测试反馈 → 下一轮需求</p>
+                <p class="text-slate-600">"单个文件 OK，但 10 个文件要操作 10 次"</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- =====  v3.0 ===== -->
+          <div class="glass-card rounded-xl p-2.5 flex flex-col min-h-0 border-t-4 border-t-strategy-green overflow-hidden">
+            <div class="flex items-center gap-2 mb-1.5 flex-shrink-0">
+              <span class="w-6 h-6 rounded-full bg-strategy-green text-white flex items-center justify-center text-xs font-bold">v3</span>
+              <h4 class="text-xs font-bold text-slate-800">成熟：批量 + 参数化</h4>
+              <span class="text-[10px] text-slate-400 ml-auto">第 2 轮迭代</span>
+            </div>
+            <!-- 文件树 — 标注变更 -->
+            <div class="bg-slate-900 rounded-lg p-1.5 font-mono text-[10px] mb-1.5 flex-shrink-0">
+              <div class="text-amber-400">md-to-pdf/</div>
+              <div class="ml-2"><span class="text-yellow-300">●</span> <span class="text-white font-bold">SKILL.md</span> <span class="text-green-400">← 修改</span></div>
+              <div class="ml-2 text-slate-600">├─ scripts/</div>
+              <div class="ml-4"><span class="text-yellow-300">●</span> <span class="text-white font-bold">convert.py</span> <span class="text-green-400">← 修改</span></div>
+              <div class="ml-2 text-slate-600">├─ references/</div>
+              <div class="ml-4 text-slate-500">│  └─ api-docs.md <span class="text-slate-600">(不变)</span></div>
+              <div class="ml-2 text-slate-600">└─ assets/ <span class="text-slate-600">(不变)</span></div>
+            </div>
+            <!-- 改动明细 -->
+            <div class="space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0 text-[10px]">
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-strategy-green mb-0.5 text-[10px]">📝 SKILL.md 改了什么</p>
+                <div class="text-slate-600 space-y-0.5">
+                  <div><span class="font-bold">+</span> description 增加"批量"关键词触发</div>
+                  <div><span class="font-bold">+</span> 新增「批量转换」执行步骤（遍历文件夹 → 逐文件转换）</div>
+                  <div><span class="font-bold">+</span> 新增「可配置参数」章节：字体/页边距/纸张/水印/页码</div>
+                  <div><span class="font-bold">+</span> 新增「进度提示」要求（输出 "转换中… 3/10"）</div>
+                </div>
+              </div>
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-purple-600 mb-0.5 text-[10px]">🐍 convert.py 改了什么</p>
+                <div class="text-slate-600 space-y-0.5">
+                  <div><span class="font-bold">+</span> 新增 argparse 解析命令行参数</div>
+                  <div><span class="font-bold">+</span> 新增 for 循环批量处理文件夹</div>
+                  <div><span class="font-bold">+</span> 新增进度打印（print 当前进度）</div>
+                  <div><span class="font-bold">+</span> 新增页码水印渲染逻辑</div>
+                </div>
+              </div>
+              <div class="bg-white rounded-lg p-1.5 border border-slate-100">
+                <p class="font-bold text-slate-700 mb-0.5 text-[10px]">📦 新增了什么</p>
+                <div class="text-slate-600">+ references/config-params.md（参数说明文档）</div>
+              </div>
+              <div class="bg-strategy-green/5 rounded-lg p-1.5 border border-strategy-green/20">
+                <p class="font-bold text-strategy-green text-[10px] mb-0.5">用户评价</p>
+                <p class="text-slate-600">"批量转 50 个 Markdown，3 分钟搞定！"</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 18: SKILL 编写实战（下·下）— 迭代方法论：改什么、怎么改 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-5 lg:p-8 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="mb-1.5 flex-shrink-0">
+          <div class="flex items-center gap-3 mb-0.5">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-xl font-bold italic text-tencent-blue tracking-tight">迭代方法论：改什么、怎么改</h1>
+            <span class="text-xs bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">下篇·下</span>
+          </div>
+          <p class="text-sm text-slate-500 font-medium">从 md-to-pdf 迭代案例中提炼可复用的迭代方法论</p>
+        </header>
+
+        <section class="grid grid-cols-5 grid-rows-2 gap-2.5 flex-grow min-h-0">
+          <!-- 左侧大卡片：改什么文件（占据左3列2行） -->
+          <div class="glass-card rounded-xl p-3 col-span-3 row-span-2 flex flex-col min-h-0 overflow-hidden">
+            <h4 class="text-sm font-bold text-slate-800 mb-1.5 flex-shrink-0 flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-tencent-blue text-lg">menu_book</span>
+              迭代 SKILL 时，改哪些文件？
+            </h4>
+            <div class="space-y-1.5 flex-grow overflow-y-auto pr-1 min-h-0 text-[11px]">
+              <!-- 文件1: SKILL.md -->
+              <div class="bg-amber-50/80 rounded-lg p-2 border border-amber-200">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="w-5 h-5 rounded bg-amber-500 text-white flex items-center justify-center text-[10px] font-bold">1</span>
+                  <span class="font-bold text-amber-800 text-xs">SKILL.md — 最常改、最重要</span>
+                  <span class="text-[10px] bg-amber-200 px-1.5 rounded-full text-amber-800">核心指令文件</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">改 description（触发词）</p>
+                    <p class="text-slate-500">例：v1 "Convert md to PDF" → v3 "Convert md to PDF,支持批量/自定义参数"</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">改 dependencies（依赖声明）</p>
+                    <p class="text-slate-500">例：空 → "python, reportlab, markdown"，Agent 看到会自动检查安装</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">改执行步骤（核心流程）</p>
+                    <p class="text-slate-500">例：3 步 → 5 步，新增"注册字体""批量遍历""进度提示"步骤</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">改错误处理（鲁棒性）</p>
+                    <p class="text-slate-500">例：无 → 列出 3 种异常场景 + 对应处理方式</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">加参数说明（可配置项）</p>
+                    <p class="text-slate-500">例：新增"可配置参数：字体/页边距/纸张大小/水印/页码"</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">改 description 表达更精确</p>
+                    <p class="text-slate-500">例："可能" → "必须"；"尝试" → "执行"；模糊词 → 具体词</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 文件2: scripts/ -->
+              <div class="bg-blue-50/80 rounded-lg p-2 border border-blue-200">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="w-5 h-5 rounded bg-blue-500 text-white flex items-center justify-center text-[10px] font-bold">2</span>
+                  <span class="font-bold text-blue-800 text-xs">scripts/ 目录 — 技能升级时同步修改</span>
+                  <span class="text-[10px] bg-blue-200 px-1.5 rounded-full text-blue-800">实现代码</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">修复 Bug</p>
+                    <p class="text-slate-500">例：字体注册代码从无到有（解决中文乱码）</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">新增功能</p>
+                    <p class="text-slate-500">例：批量循环、参数解析、进度打印、水印渲染</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">增强容错</p>
+                    <p class="text-slate-500">例：添加 try/except 包裹核心逻辑</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">原则</p>
+                    <p class="text-slate-500">SKILL.md 先写好新指令 → 再改脚本匹配新指令</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 文件3: references/assets -->
+              <div class="bg-green-50/80 rounded-lg p-2 border border-green-200">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="w-5 h-5 rounded bg-green-500 text-white flex items-center justify-center text-[10px] font-bold">3</span>
+                  <span class="font-bold text-green-800 text-xs">references/ & assets/ — 按需补充</span>
+                  <span class="text-[10px] bg-green-200 px-1.5 rounded-full text-green-800">资源文件</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">references/</p>
+                    <p class="text-slate-500">api-docs.md、config-params.md — 给 Agent 查阅的背景知识</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">assets/fonts/</p>
+                    <p class="text-slate-500">NotoSansSC.ttf — 运行时依赖的静态资源</p>
+                  </div>
+                  <div class="bg-white/80 rounded p-1.5 text-[10px]">
+                    <p class="font-bold text-slate-700 mb-0.5">原则</p>
+                    <p class="text-slate-500">只在 SKILL.md 引用了才需要加，不引用不用加</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右上：迭代六步循环 -->
+          <div class="glass-card rounded-xl p-2.5 col-span-2 row-span-1 flex flex-col min-h-0 overflow-hidden">
+            <h4 class="text-xs font-bold text-slate-800 mb-1 flex-shrink-0 flex items-center gap-1">
+              <span class="material-symbols-outlined text-rose-500 text-sm">sync</span> 迭代六步循环
+            </h4>
+            <div class="flex flex-wrap items-center justify-center gap-1 text-[10px] flex-grow">
+              <div class="bg-product-orange/10 px-2 py-1 rounded-full text-product-orange font-bold">① 写初版</div>
+              <span class="text-slate-300">→</span>
+              <div class="bg-business-blue/10 px-2 py-1 rounded-full text-business-blue font-bold">② 实测</div>
+              <span class="text-slate-300">→</span>
+              <div class="bg-amber-100 px-2 py-1 rounded-full text-amber-700 font-bold">③ 收集反馈</div>
+              <span class="text-slate-300">→</span>
+              <div class="bg-purple-100 px-2 py-1 rounded-full text-purple-700 font-bold">④ 分析痛点</div>
+              <span class="text-slate-300">→</span>
+              <div class="bg-strategy-green/10 px-2 py-1 rounded-full text-strategy-green font-bold">⑤ 改进指令</div>
+              <span class="text-slate-300">→</span>
+              <div class="bg-rose-100 px-2 py-1 rounded-full text-rose-700 font-bold">⑥ 重新测试</div>
+            </div>
+            <p class="text-[10px] text-slate-400 text-center mt-1 flex-shrink-0">每次迭代优先改 SKILL.md → 再同步改 scripts/ → 最后补充 references/</p>
+          </div>
+
+          <!-- 右下：三个关键原则 -->
+          <div class="glass-card rounded-xl p-2.5 col-span-2 row-span-1 flex flex-col min-h-0 overflow-hidden">
+            <h4 class="text-xs font-bold text-slate-800 mb-1 flex-shrink-0 flex items-center gap-1">
+              <span class="material-symbols-outlined text-tencent-blue text-sm">lightbulb</span> 三个关键迭代原则
+            </h4>
+            <div class="space-y-1 flex-grow overflow-y-auto pr-0.5 min-h-0 text-[11px]">
+              <div class="flex items-start gap-2 bg-amber-50 rounded-lg p-1.5 border border-amber-100">
+                <span class="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">1</span>
+                <div>
+                  <p class="font-bold text-amber-800 text-xs">指令优先于代码</p>
+                  <p class="text-[10px] text-slate-600">先想清楚 SKILL.md 里要写什么指令，再改脚本实现。指令是给 AI 看的"操作手册"，脚本是"执行器"。</p>
+                </div>
+              </div>
+              <div class="flex items-start gap-2 bg-blue-50 rounded-lg p-1.5 border border-blue-100">
+                <span class="w-4 h-4 rounded-full bg-blue-500 text-white flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">2</span>
+                <div>
+                  <p class="font-bold text-blue-800 text-xs">description 是"开关"</p>
+                  <p class="text-[10px] text-slate-600">Agent 靠 description 判断何时调用技能。新增功能后，一定要更新 description 加入新触发词，否则 AI 不知道新功能存在。</p>
+                </div>
+              </div>
+              <div class="flex items-start gap-2 bg-green-50 rounded-lg p-1.5 border border-green-100">
+                <span class="w-4 h-4 rounded-full bg-green-500 text-white flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">3</span>
+                <div>
+                  <p class="font-bold text-green-800 text-xs">小步迭代，每轮只改一个方面</p>
+                  <p class="text-[10px] text-slate-600">v1 修 Bug → v2 补文档 → v3 加功能。不要一次改太多，否则测试反馈难以定位问题来源。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 19: MCP 架构全景与核心概念 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">MCP 架构全景与核心概念</h1>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">从"为什么需要 MCP"到"MCP 是什么"
+        </header>
+        <section class="grid grid-cols-2 gap-6 flex-grow min-h-0">
+          <!-- 左：概念讲解 -->
+          <div class="flex flex-col gap-4 overflow-hidden">
+            <div class="glass-card rounded-xl p-4 flex-shrink-0">
+              <h4 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-tencent-blue text-lg">help</span>
+                为什么需要 MCP？
+              </h4>
+              <div class="space-y-2 text-[12px] text-slate-600 leading-relaxed">
+                <p>❌ <b>问题</b>：AI 模型（GPT/Claude）本身无法直接访问你的文件、数据库、API。</p>
+                <p>❌ <b>老办法</b>：每次对接新工具，都要专门写一套函数调用代码——重复劳动，无法复用。</p>
+                <p>✅ <b>MCP 解决思路</b>：定义一套<b>标准协议</b>（像 USB 接口），任何工具只要"支持 MCP"，AI 就能用——一次对接，到处运行。</p>
+              </div>
+            </div>
+            <div class="glass-card rounded-xl p-4 flex-grow min-h-0 overflow-auto">
+              <h4 class="text-sm font-bold text-slate-800 mb-2 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-tencent-blue text-lg">puzzle</span>
+                MCP 三角色模型
+              </h4>
+              <div class="space-y-2 text-[11px]">
+                <div class="flex items-start gap-2">
+                  <span class="w-5 h-5 rounded bg-red-100 text-red-600 flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">H</span>
+                  <div><b>Host（宿主）</b>：运行 AI 的应用（OpenClaw/WorkBuddy/Claude Desktop）。读取配置、启动 Server、管理连接。</div>
+                </div>
+                <div class="flex items-start gap-2">
+                  <span class="w-5 h-5 rounded bg-blue-100 text-blue-600 flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">C</span>
+                  <div><b>Client（客户端）</b>：内置于 Host，负责与 MCP Server 保持通信（发请求、收结果、错误处理）。</div>
+                </div>
+                <div class="flex items-start gap-2">
+                  <span class="w-5 h-5 rounded bg-green-100 text-green-600 flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">S</span>
+                  <div><b>Server（服务器）</b>：提供工具（Tools）的程序，用 Python/Node 编写，通过 stdin/stdout 与 Host 通信。</div>
+                </div>
+              </div>
+              <div class="mt-3 bg-blue-50 rounded-lg p-2 text-[10px] text-blue-800">
+                💡 <b>类比</b>：Host=电脑，Client=操作系统里的驱动程序，Server=USB 设备。MCP 就是"USB 协议"。
+              </div>
+            </div>
+          </div>
+          <!-- 右：架构图 + 对比 -->
+          <div class="flex flex-col gap-4 overflow-hidden">
+            <div class="glass-card rounded-xl p-4 flex-shrink-0">
+              <h4 class="text-sm font-bold text-slate-800 mb-2">MCP 通信架构示意图</h4>
+              <div class="flex flex-col items-center gap-1 py-1">
+                <div class="w-full max-w-md bg-tencent-blue/10 border-2 border-tencent-blue rounded-xl p-2 text-center">
+                  <div class="font-bold text-tencent-blue text-xs">Host（WorkBuddy / OpenClaw）</div>
+                  <div class="text-[9px] text-slate-500">读取 mcp.json → 启动 Server 进程</div>
+                </div>
+                <div class="text-slate-300 text-xs">↓ 内部 Client</div>
+                <div class="w-full max-w-md bg-blue-50 border-2 border-blue-300 rounded-xl p-2 text-center">
+                  <div class="font-bold text-blue-700 text-xs">MCP Client（内置于 Host）</div>
+                  <div class="text-[9px] text-slate-500">维护连接 · 发送请求 · 接收结果</div>
+                </div>
+                <div class="text-slate-300 text-xs">↓ JSON-RPC 2.0 over stdio/HTTP</div>
+                <div class="w-full max-w-md grid grid-cols-3 gap-1">
+                  <div class="bg-green-50 border-2 border-green-300 rounded-lg p-1.5 text-center"><div class="font-bold text-green-700 text-[9px]">Server 1</div><div class="text-[8px] text-slate-500">文件系统</div></div>
+                  <div class="bg-green-50 border-2 border-green-300 rounded-lg p-1.5 text-center"><div class="font-bold text-green-700 text-[9px]">Server 2</div><div class="text-[8px] text-slate-500">数据库</div></div>
+                  <div class="bg-green-50 border-2 border-green-300 rounded-lg p-1.5 text-center"><div class="font-bold text-green-700 text-[9px]">Server 3</div><div class="text-[8px] text-slate-500">天气API</div></div>
+                </div>
+              </div>
+            </div>
+            <div class="glass-card rounded-xl p-4 flex-grow min-h-0 overflow-auto">
+              <h4 class="text-sm font-bold text-slate-800 mb-2">SKILL vs MCP 对比</h4>
+              <div class="overflow-x-auto">
+                <table class="w-full text-[10px] text-left border-collapse">
+                  <thead><tr class="bg-slate-100 text-slate-600"><th class="p-1 rounded-l">对比项</th><th class="p-1">SKILL</th><th class="p-1 rounded-r">MCP</th></tr></thead>
+                  <tbody>
+                    <tr class="border-b border-slate-100"><td class="p-1 font-medium">本质</td><td class="p-1">Prompt 指令（教 AI 怎么做）</td><td class="p-1">函数服务（让 AI 能调用代码）</td></tr>
+                    <tr class="border-b border-slate-100"><td class="p-1 font-medium">编写</td><td class="p-1">Markdown（写提示词）</td><td class="p-1">Python/Node.js（写执行代码）</td></tr>
+                    <tr class="border-b border-slate-100"><td class="p-1 font-medium">场景</td><td class="p-1">流程指导、规范、操作步骤</td><td class="p-1">数据查询、API 调用、复杂计算</td></tr>
+                    <tr><td class="p-1 font-medium">配置</td><td class="p-1">skills/ 目录</td><td class="p-1">~/.workbuddy/mcp.json</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 20: MCP 手动编写全流程 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">MCP 手动编写全流程</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">手把手教学</span>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">从配置文件到服务器代码，每一步都讲清楚</p>
+        </header>
+        <section class="grid grid-cols-2 gap-5 flex-grow min-h-0 overflow-hidden">
+          <!-- 左：Step 1+2 -->
+          <div class="flex flex-col gap-3 overflow-y-auto pr-1 min-h-0">
+            <div class="glass-card rounded-xl p-3 border-l-4 border-blue-500 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-blue-500 text-white flex items-center justify-center text-[9px] font-bold">1</span>
+                第一步：编写 mcp.json 配置文件
+              </h4>
+              <p class="text-[10px] text-slate-600 mb-1.5">告诉 Host 去哪里启动 MCP 服务器，放在 <code class="bg-slate-100 px-1 rounded text-[9px]">~/.workbuddy/mcp.json</code></p>
+              <pre class="bg-slate-900 text-green-400 text-[9px] p-2 rounded-lg overflow-x-auto leading-relaxed"><code>{
+  "mcpServers": {
+    "my-weather": {
+      "command": "node",
+      "args": ["/绝对路径/weather-server.js"],
+      "env": { "API_KEY": "your-key" }
+    }
+  }
+}</code></pre>
+              <div class="text-[9px] text-slate-500 mt-1">💡 <b>command</b>：启动命令 &nbsp; <b>args</b>：命令行参数 &nbsp; <b>env</b>：环境变量</div>
+            </div>
+            <div class="glass-card rounded-xl p-3 border-l-4 border-green-500 flex-grow min-h-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-green-500 text-white flex items-center justify-center text-[9px] font-bold">2</span>
+                第二步：编写 MCP 服务器脚本（Node.js）
+              </h4>
+              <pre class="bg-slate-900 text-green-400 text-[8px] p-2 rounded-lg overflow-x-auto leading-relaxed"><code>// weather-server.js
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+
+const server = new Server(
+  { name: 'weather', version: '1.0' },
+  { capabilities: { tools: {} } }
+);
+
+// 告诉 Host 我有哪些工具
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [{ name: 'get_weather', description: '获取指定城市的天气',
+    inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] }
+  }]
+}));
+
+// 真正执行工具
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  const { city } = req.params.arguments;
+  // 这里写业务逻辑，比如调用天气 API
+  return { content: [{ type: 'text', text: city + ' 今天晴天 25°C' }] };
+});
+
+const transport = new StdioServerTransport();
+await server.connect(transport);</code></pre>
+            </div>
+          </div>
+          <!-- 右：Step 3+4 + 验证 -->
+          <div class="flex flex-col gap-3 overflow-y-auto pr-1 min-h-0">
+            <div class="glass-card rounded-xl p-3 border-l-4 border-amber-500 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-amber-500 text-white flex items-center justify-center text-[9px] font-bold">3</span>
+                Tool 定义三要素（最关键！）
+              </h4>
+              <div class="space-y-1 text-[10px] text-slate-600">
+                <p>① <b>name</b>：工具的唯一标识，如 <code class="bg-slate-100 px-1 rounded">get_weather</code></p>
+                <p>② <b>description</b>：<span class="text-red-600 font-bold">AI 靠这段描述决定是否调用！</span>写得越精准，AI 越会用。</p>
+                <p>③ <b>inputSchema</b>：参数格式（JSON Schema），告诉 AI 要传什么参数。</p>
+              </div>
+              <div class="bg-amber-50 border border-amber-200 rounded-lg p-1.5 text-[9px] text-amber-800 mt-1.5">⚠️ 新手常见错误：description 写得太简略 → AI 不知道什么时候该用这个工具 → 工具"存在但不会被调用"</div>
+            </div>
+            <div class="glass-card rounded-xl p-3 border-l-4 border-purple-500 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-purple-500 text-white flex items-center justify-center text-[9px] font-bold">4</span>
+                加载验证：确认 Host 认出了你的 MCP
+              </h4>
+              <div class="space-y-1 text-[10px] text-slate-600">
+                <p>① 保存 <code class="bg-slate-100 px-1 rounded text-[9px]">mcp.json</code> → Host 自动读取</p>
+                <p>② 重启 WorkBuddy（让 Host 重新加载配置）</p>
+                <p>③ 对话中输入："帮我查北京天气"</p>
+                <p>④ AI 调用了 <code class="bg-slate-100 px-1 rounded text-[9px]">get_weather</code> → 成功！</p>
+              </div>
+            </div>
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5">📁 文件放在哪里？</h4>
+              <pre class="bg-slate-50 text-[9px] p-2 rounded-lg text-slate-700 leading-relaxed"><code>~/.workbuddy/
+├── mcp.json                ← 配置文件（告诉 Host 启动哪些 Server）
+└── （Server 脚本可放任意路径，在 mcp.json 中写绝对路径即可）
+    C:/scripts/weather-server.js
+    C:/scripts/convert.py</code></pre>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 21: MCP 调用流程深度解析 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">MCP 调用流程深度解析</h1>
+            <span class="text-sm bg-tencent-blue/10 text-tencent-blue px-2 py-0.5 rounded-full font-medium">一步一步看透</span>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">从 Host 启动到工具返回结果，每个环节都讲清楚</p>
+        </header>
+        <section class="flex flex-col gap-2 flex-grow min-h-0 overflow-y-auto pr-1">
+          <!-- 流程步骤：横向排列 -->
+          <div class="grid grid-cols-5 gap-2 items-start">
+            <!-- Step 1 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-blue-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">1</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">Host 启动</div>
+              <div class="text-[9px] text-slate-500 leading-tight">WorkBuddy 读取<br>~/.workbuddy/mcp.json</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 2 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-blue-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">2</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">启动 Server 进程</div>
+              <div class="text-[9px] text-slate-500 leading-tight">Host 执行 command + args，<br>启动 MCP Server 子进程</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 3 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-blue-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">3</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">发送 initialize</div>
+              <div class="text-[9px] text-slate-500 leading-tight">Client → Server：<br>"你好，我是 WorkBuddy"</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 4 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-green-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">4</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">Server 返回能力清单</div>
+              <div class="text-[9px] text-slate-500 leading-tight">Server → Client：<br>"我有这些 Tools："</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-5 gap-2 items-start">
+            <!-- Step 5 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-purple-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">5</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">Agent 看到工具列表</div>
+              <div class="text-[9px] text-slate-500 leading-tight">工具名称和描述被注入<br>AI 的上下文</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 6 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-purple-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">6</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">用户提问</div>
+              <div class="text-[9px] text-slate-500 leading-tight">"北京天气怎么样？"<br>→ AI 判断需调用工具</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 7 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-orange-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">7</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">发送 tool_call</div>
+              <div class="text-[9px] text-slate-500 leading-tight">Client → Server：<br>{ name, arguments }</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 8 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">8</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">Server 执行 + 返回</div>
+              <div class="text-[9px] text-slate-500 leading-tight">执行函数逻辑<br>→ 返回结果给 Client</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 items-start max-w-3xl mx-auto">
+            <!-- Step 9 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">9</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">Agent 拿到结果</div>
+              <div class="text-[9px] text-slate-500 leading-tight">结果被注入 AI 上下文<br>AI 继续思考</div>
+            </div>
+            <div class="flex items-center justify-center text-slate-300 text-lg mt-4">→</div>
+            <!-- Step 10 -->
+            <div class="glass-card rounded-lg p-2.5 text-center">
+              <div class="w-7 h-7 rounded-full bg-tencent-blue text-white flex items-center justify-center text-[10px] font-bold mx-auto mb-1.5">10</div>
+              <div class="font-bold text-[10px] text-slate-800 mb-0.5">生成最终回答</div>
+              <div class="text-[9px] text-slate-500 leading-tight">AI 结合工具返回结果<br>生成回答给用户</div>
+            </div>
+          </div>
+
+          <!-- 关键细节说明 -->
+          <div class="grid grid-cols-2 gap-3 mt-1">
+            <div class="bg-blue-50 rounded-lg p-2 border border-blue-100">
+              <h4 class="text-[10px] font-bold text-blue-800 mb-1">💡 关键细节：stdio 通信原理</h4>
+              <p class="text-[9px] text-slate-600 leading-relaxed">MCP Server 启动后，从<b>标准输入（stdin）</b>读取 JSON 消息，把响应写到<b>标准输出（stdout）</b>。每行一条 JSON-RPC 消息。Host 负责读写这些管道。</p>
+            </div>
+            <div class="bg-green-50 rounded-lg p-2 border border-green-100">
+              <h4 class="text-[10px] font-bold text-green-800 mb-1">💡 关键细节：为什么 AI 知道调哪个工具？</h4>
+              <p class="text-[9px] text-slate-600 leading-relaxed">每个工具的 <code class="bg-green-100 px-0.5 rounded text-[8px]">description</code> 会被注入 AI 的提示词。AI 根据 description 判断"当前问题是否适合调用这个工具"。<b>description 写得越好，工具调用越精准</b>。</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 22: MCP 核心原理与运行指南 -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-grid-detail">
+      <main class="w-full h-screen flex flex-col p-6 lg:p-10 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex-shrink-0 mb-3">
+          <div class="flex items-center gap-3 mb-1">
+            <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+            <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">MCP 核心原理与运行指南</h1>
+          </div>
+          <p class="text-lg text-slate-500 font-medium">通信格式、运行方式、调试技巧——学会这些，你就能独立开发和运行 MCP</p>
+        </header>
+        <section class="grid grid-cols-2 gap-5 flex-grow min-h-0 overflow-hidden">
+          <!-- 左：原理 -->
+          <div class="flex flex-col gap-3 overflow-y-auto pr-1 min-h-0">
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-tencent-blue text-lg">code</span>
+                JSON-RPC 2.0 消息格式（MCP 的"语言"）
+              </h4>
+              <div class="space-y-2 text-[10px]">
+                <div>
+                  <p class="font-bold text-slate-700 text-[10px] mb-0.5">请求（Request）：Client → Server</p>
+                  <pre class="bg-slate-900 text-green-400 text-[8px] p-1.5 rounded-lg"><code>{ "jsonrpc": "2.0", "id": 1,
+  "method": "tools/call",
+  "params": { "name": "get_weather",
+               "arguments": { "city": "北京" } } }</code></pre>
+                </div>
+                <div>
+                  <p class="font-bold text-slate-700 text-[10px] mb-0.5">响应（Response）：Server → Client</p>
+                  <pre class="bg-slate-900 text-green-400 text-[8px] p-1.5 rounded-lg"><code>{ "jsonrpc": "2.0", "id": 1,
+  "result": { "content": [
+    { "type": "text", "text": "北京 今天晴天 25°C" }
+  ] } }</code></pre>
+                </div>
+                <div>
+                  <p class="font-bold text-slate-700 text-[10px] mb-0.5">通知（Notification）：单向，无响应</p>
+                  <pre class="bg-slate-900 text-green-400 text-[8px] p-1.5 rounded-lg"><code>{ "jsonrpc": "2.0",
+  "method": "notifications/initialized" }</code></pre>
+                </div>
+              </div>
+            </div>
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-tencent-blue text-lg">swap_horiz</span>
+                两种通信方式
+              </h4>
+              <div class="space-y-1.5 text-[10px] text-slate-600">
+                <p>① <b>stdio（标准输入输出）</b>：Server 作为子进程运行，通过 stdin/stdout 收发 JSON。适合本地工具，最简单。</p>
+                <p>② <b>HTTP + SSE（Server-Sent Events）</b>：Server 作为独立服务运行，Client 通过 HTTP 连接。适合远程/多客户端场景。</p>
+              </div>
+            </div>
+          </div>
+          <!-- 右：运行与调试 -->
+          <div class="flex flex-col gap-3 overflow-y-auto pr-1 min-h-0">
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-tencent-blue text-lg">play_arrow</span>
+                如何运行 MCP Server（一步步）
+              </h4>
+              <div class="space-y-1.5 text-[10px] text-slate-600">
+                <p><b>方式一：让 Host 启动（推荐）</b></p>
+                <p>① 写好的 Server 脚本，在 <code class="bg-slate-100 px-1 rounded text-[9px]">mcp.json</code> 配置好 command + args</p>
+                <p>② 启动 WorkBuddy → Host 自动按配置启动 Server 子进程</p>
+                <p>③ 在对话中测试工具调用</p>
+                <p class="mt-1.5"><b>方式二：手动测试 Server（调试用）</b></p>
+                <p>① 终端直接运行：<code class="bg-slate-100 px-1 rounded text-[9px]">node weather-server.js</code></p>
+                <p>② 手动输入 JSON-RPC 消息（见左栏格式）测试响应</p>
+                <p>③ 确认返回格式正确后，再接入 Host</p>
+              </div>
+            </div>
+            <div class="glass-card rounded-xl p-3 flex-shrink-0">
+              <h4 class="text-xs font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-red-500 text-lg">bug_report</span>
+                新手常见错误与排查
+              </h4>
+              <div class="space-y-1 text-[9px] text-slate-600">
+                <p>❌ <b>Server 启动失败</b> → 检查 mcp.json 里 command/args 路径是否正确（用绝对路径！）</p>
+                <p>❌ <b>工具不被调用</b> → description 写得太模糊，AI 不知道何时用。改 description。</p>
+                <p>❌ <b>参数解析错误</b> → inputSchema 格式不对。用 JSON Schema 标准格式。</p>
+                <p>❌ <b>Server 崩溃</b> → 在终端手动运行 Server 脚本，看报错信息。</p>
+                <p>❌ <b>Host 不识别 MCP</b> → mcp.json 格式错误（少了逗号、引号）。用 JSON 校验器检查。</p>
+              </div>
+            </div>
+            <div class="bg-tencent-blue/5 rounded-xl p-3 border border-tencent-blue/20 flex-shrink-0">
+              <h4 class="text-xs font-bold text-tencent-blue mb-1.5">🚀 快速上手路线图</h4>
+              <div class="flex items-center gap-1.5 text-[9px] text-slate-600">
+                <span class="bg-tencent-blue text-white px-1.5 py-0.5 rounded font-bold">看懂架构</span><span>→</span>
+                <span class="bg-tencent-blue/10 px-1.5 py-0.5 rounded">抄一个例子</span><span>→</span>
+                <span class="bg-tencent-blue/10 px-1.5 py-0.5 rounded">改造成自己的</span><span>→</span>
+                <span class="bg-tencent-blue/10 px-1.5 py-0.5 rounded">手动测试</span><span>→</span>
+                <span class="bg-green-100 text-green-800 px-1.5 py-0.5 rounded font-bold">接入 WorkBuddy</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 23: 从 OpenClaw 到 WorkBuddy (Layout L - Product Intro) -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="content-text-intro">
+      <main class="w-full h-screen flex flex-col p-10 lg:p-14 max-w-[1920px] mx-auto overflow-hidden">
+        <header class="flex justify-between items-start mb-4 flex-shrink-0">
+          <div>
+            <div class="flex items-center gap-3 mb-1">
+              <div class="w-3 h-8 bg-tencent-blue rounded-sm -skew-x-12"></div>
+              <h1 class="text-3xl font-bold italic text-tencent-blue tracking-tight">从 OpenClaw 到 WorkBuddy</h1>
+            </div>
+            <h2 class="text-4xl font-extrabold text-tencent-blue mt-2">开源"地基"与自研"大厦"</h2>
+          </div>
+          <div class="flex flex-col items-end gap-6">
+            <div class="flex items-center gap-2 text-tencent-blue/40 font-medium text-sm">腾讯自研 · 100% 自主代码</div>
+          </div>
+        </header>
+
+        <section class="grid grid-cols-3 gap-6 mb-4 flex-shrink-0">
+          <!-- Card 1 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-product-orange card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-tencent-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">OpenClaw：开源的"地基"</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">MIT 开源协议，GitHub 24万星标。由社区驱动，高度灵活但部署门槛高。像"毛坯房"——能力强，但需要自己配置。</p>
+            </div>
+          </div>
+          <!-- Card 2 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-business-blue card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-business-blue" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">WorkBuddy：腾讯自研</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">100% 自主代码，兼容 OpenClaw 技能生态。桌面客户端一键安装，开箱即用。像"精装房"——拎包入住，安全可控。</p>
+            </div>
+          </div>
+          <!-- Card 3 -->
+          <div class="relative glass-card rounded-2xl p-6 border-l-8 border-l-strategy-green card-shadow overflow-hidden">
+            <div class="absolute right-[-20px] top-[-10px] opacity-5 pointer-events-none">
+              <svg class="w-48 h-48" fill="currentColor" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            </div>
+            <div class="flex flex-col h-full relative z-10">
+              <div class="w-10 h-10 bg-white border border-slate-100 shadow-sm rounded-lg flex items-center justify-center mb-4">
+                <svg class="w-5 h-5 text-strategy-green" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              </div>
+              <h3 class="text-xl font-bold text-slate-800 mb-2 tracking-wide">企业级安全升级</h3>
+              <p class="text-slate-600 leading-relaxed text-base font-medium">完善的权限管控、审计日志、沙箱隔离。人工确认环节防越权。像"有物业的小区"——既有自由，又有安全保障。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="grid grid-cols-12 gap-8 flex-grow min-h-0">
+          <div class="col-span-7 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <svg class="w-5 h-5 text-product-orange" fill="currentColor" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6z"></path></svg>
+              <h4 class="text-xl font-bold text-slate-800">WorkBuddy 的三大升级</h4>
+            </div>
+            <div class="space-y-3">
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-product-orange text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">1</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">易用性</span>——桌面客户端一键安装，无需命令行配置</p>
+              </div>
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-business-blue text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">2</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">安全可控</span>——权限隔离、审计日志、"半自动"执行模式</p>
+              </div>
+              <div class="flex items-center bg-white/60 p-3 rounded-xl border border-slate-100 shadow-sm">
+                <div class="w-9 h-9 rounded-full bg-strategy-green text-white flex items-center justify-center font-bold text-lg mr-4 shrink-0">3</div>
+                <p class="text-lg text-slate-700 font-medium"><span class="text-tencent-blue font-bold italic">生态兼容</span>——兼容 OpenClaw 技能生态，能力持续扩展</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-span-5 flex flex-col min-h-0">
+            <div class="flex items-center gap-3 mb-3">
+              <svg class="w-5 h-5 text-tencent-blue" fill="currentColor" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"></path></svg>
+              <h4 class="text-xl font-bold text-slate-800">核心理念对比</h4>
+            </div>
+            <div class="grid grid-cols-2 gap-3 flex-grow">
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">rocket_launch</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">OpenClaw</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">高度自主化</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">balance</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">WorkBuddy</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">"半自动"平衡</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">code</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">社区驱动</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">灵活但需配置</span>
+              </div>
+              <div class="bg-white/40 border border-white/60 rounded-xl p-4 flex flex-col items-center justify-center shadow-sm">
+                <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-2xl text-tencent-blue">business</span>
+                </div>
+                <span class="text-base font-bold text-slate-700 italic">企业级服务</span>
+                <span class="text-xs text-slate-500 mt-1 text-center">开箱即用有保障</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SLIDE 24: ENDING -->
+    <!-- ============================================================ -->
+    <section class="slide" data-slide-type="ending">
+      <main class="aspect-16-9-container flex items-center" style="background-color: #0052D9;" data-purpose="presentation-slide">
+        <div class="absolute inset-0 z-0 pointer-events-none">
+          <div class="absolute bg-white/10" style="width: 12%; height: 21%; left: 30%; top: 27%;"></div>
+          <div class="absolute bg-white/10" style="width: 35%; height: 28%; left: 4%; top: 35%;"></div>
+          <div class="absolute bg-white/30" style="width: 4.5%; height: 8%; left: 11.5%; top: 59%;"></div>
+        </div>
+        <section class="relative z-10 pl-[4.5%]" data-purpose="main-message">
+          <h1 class="thank-you-text text-white font-bold italic leading-none select-none" style="font-size: 11vw;">感谢倾听</h1>
+          <p class="text-white/60 text-2xl mt-6 font-medium" style="font-size: 2vw;">AI Agent 让 AI 从"能说"到"能做" · WorkBuddy × 香港浸会大学</p>
+        </section>
+      </main>
+    </section>
+
+  
+  </div><!-- end slides-container -->
+
+  <!-- Navigation Dots -->
+  <div class="nav-dots"></div>
+
+  <!-- Slide Counter -->
+  <div class="slide-counter">1 / 24</div>
+
+  <!-- Instruction Hint -->
+  <div class="instruction-hint">↓ 使用方向键或滚轮翻页</div>
+
+  <!-- Slide Engine JS -->
+  <script>
+(function() {
+  'use strict';
+
+  let currentSlide = 0;
+  const slides = document.querySelectorAll('.slide');
+  const totalSlides = slides.length;
+  let isTransitioning = false;
+
+  console.log('Slide Engine initialized: ' + totalSlides + ' slides ready');
+
+  const navDotsContainer = document.querySelector('.nav-dots');
+  if (navDotsContainer && totalSlides > 1) {
+    slides.forEach((_, i) => {
+      const dot = document.createElement('div');
+      dot.className = 'nav-dot' + (i === 0 ? ' active' : '');
+      dot.addEventListener('click', () => goToSlide(i));
+      navDotsContainer.appendChild(dot);
+    });
+  }
+
+  function goToSlide(index) {
+    if (isTransitioning || index === currentSlide) return;
+    if (index < 0 || index >= totalSlides) return;
+
+    isTransitioning = true;
+
+    slides.forEach((slide, i) => {
+      slide.classList.remove('active', 'above', 'below');
+      if (i === index) {
+        slide.classList.add('active');
+      } else if (i < index) {
+        slide.classList.add('above');
+      } else {
+        slide.classList.add('below');
+      }
+    });
+
+    const dots = document.querySelectorAll('.nav-dot');
+    dots.forEach((d, i) => d.classList.toggle('active', i === index));
+
+    const counter = document.querySelector('.slide-counter');
+    if (counter) {
+      counter.textContent = (index + 1) + ' / ' + totalSlides;
+    }
+
+    currentSlide = index;
+
+    const hint = document.querySelector('.instruction-hint');
+    if (hint) hint.classList.add('fade');
+
+    setTimeout(() => { isTransitioning = false; }, 650);
+  }
+
+  function nextSlide() { goToSlide(currentSlide + 1); }
+  function prevSlide() { goToSlide(currentSlide - 1); }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+      e.preventDefault();
+      nextSlide();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault();
+      prevSlide();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      goToSlide(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      goToSlide(totalSlides - 1);
+    }
+  });
+
+  let wheelTimeout;
+  document.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (wheelTimeout) return;
+    wheelTimeout = setTimeout(() => { wheelTimeout = null; }, 800);
+
+    if (e.deltaY > 20) {
+      nextSlide();
+    } else if (e.deltaY < -20) {
+      prevSlide();
+    }
+  }, { passive: false });
+
+  let touchStartY = 0;
+  document.addEventListener('touchstart', (e) => {
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+
+  document.addEventListener('touchend', (e) => {
+    const deltaY = e.changedTouches[0].clientY - touchStartY;
+    if (Math.abs(deltaY) > 50) {
+      if (deltaY > 0) {
+        prevSlide();
+      } else {
+        nextSlide();
+      }
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const rect = document.body.getBoundingClientRect();
+    const clickY = e.clientY;
+    const threshold = rect.height * 0.15;
+
+    const tag = e.target.tagName.toLowerCase();
+    if (tag === 'a' || tag === 'button' || tag === 'input' || e.target.closest('.nav-dot')) return;
+
+    if (clickY < threshold) {
+      prevSlide();
+    } else if (clickY > rect.height - threshold) {
+      nextSlide();
+    }
+  });
+
+})();
+  </script>
+</body>
+</html>
