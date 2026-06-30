@@ -161,7 +161,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; font
         ("03", "四大AI员工概览"),
         ("04", "为什么叫AI员工"),
         ("05", "16个核心业务场景"),
-        ("06", "四个超级场景 ★"),
+        ("06", "场景优先级矩阵"),
         ("07", "产品技术架构"),
         ("08", "四阶段实施路线图"),
         ("09", "投资回报 ROI 分析"),
@@ -1218,53 +1218,148 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; font
 ''')
 
     # ============================================================
-    # SLIDE 12: Ch06 — 4 Super Scenarios (Layout K)
+    # SLIDE 12: Ch06 — Priority Matrix (2x2 Matrix: Value vs Difficulty)
     # ============================================================
-    super_scenes = [
-        ("star", "★★★★★ 智能接待+报价", "获客效率", "接待效率x3，报价-90%时间，客户满意度+40%"),
-        ("star", "★★★★★ 流失预警+挽回", "客户经营", "流失率-50%，保客产值+35%，营销ROI+50%"),
-        ("star", "★★★★★ 经营日报自动化", "管理效率", "报表-95%时间，店长从做表回归经营，决策实时化"),
-        ("star", "★★★★★ 维修过程透明", "客户体验", "客户信任度+60%，投诉率-45%，回厂率+30%"),
-        ("auto_awesome", "★★★★ 智能接车诊断", "售后效率", "文档处理-95%，技工利用率+40%"),
-        ("auto_awesome", "★★★★ AI培训考核", "人员管理", "培训效率x5，新人上手周期-60%"),
-        ("auto_awesome", "★★★★ 客户画像+增购", "增值变现", "增购转化率+25%，单车产值+18%"),
-        ("auto_awesome", "★★★★ 线索智能跟进", "销售转化", "线索转化率+50%，跟进周期7天→1天"),
-    ]
-    super_html = ""
-    for icon, title, cat, desc in super_scenes:
-        is_star5 = "\u2605\u2605\u2605\u2605\u2605" if "\u2605\u2605\u2605\u2605\u2605" in title else ""
-        super_html += f'''
-          <article class="glass-card-hover rounded-xl p-4 flex flex-col" style="border-left:3px solid {'#f37142' if '\u2605\u2605\u2605\u2605\u2605' in title else '#308eef'};">
-            <div class="flex items-center gap-2 mb-2">
-              <span class="material-symbols-outlined text-2xl" style="color:{'#f37142' if '\u2605\u2605\u2605\u2605\u2605' in title else '#308eef'};">{icon}</span>
-              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded" style="background:{'rgba(243,113,66,0.1)' if '\u2605\u2605\u2605\u2605\u2605' in title else 'rgba(48,142,239,0.1)'};color:{'#f37142' if '\u2605\u2605\u2605\u2605\u2605' in title else '#308eef'};">{cat}</span>
+    quad_scenes = {
+        "quick_win": [
+            ("star", "★★★★★ 智能接待+报价", "获客效率", "接待效率x3 · 报价-90%", ["7×24在线接待与报价", "一键生成金融/保险方案", "试驾邀约自动分发到店"]),
+            ("star", "★★★★★ 经营日报自动化", "管理效率", "报表-95% · 决策实时化", ["DMS/CRM/ERP自动取数", "经营日报一键生成推送", "异常指标智能高亮提醒"]),
+        ],
+        "strategic": [
+            ("star", "★★★★★ 流失预警+挽回", "客户经营", "流失-50% · 增购+25%", ["360°客户画像+30天预警", "流失原因分析与分群", "精准挽回话术+权益"]),
+            ("star", "★★★★★ 维修过程透明", "客户体验", "投诉-45% · 回厂+30%", ["维修进度实时推送", "工时/费用透明可查", "客户评价闭环处理"]),
+            ("auto_awesome", "★★★★ 智能接车诊断", "售后效率", "文档-95% · 技工+40%", ["语音接车信息录入", "AI辅助故障诊断", "维修方案智能推荐"]),
+        ],
+        "opportunity": [
+            ("auto_awesome", "★★★★ 客户画像+增购", "增值变现", "转化+25% · 单车产值+18%", ["全渠道画像+增购识别", "个性化产品方案推荐", "触达时机与渠道优化"]),
+            ("auto_awesome", "★★★★ 线索智能跟进", "销售转化", "转化+50% · 7天→1天", ["多渠道线索统一接入", "AI话术自动生成", "最佳联系时机提醒"]),
+        ],
+        "defer": [
+            ("auto_awesome", "★★★★ AI培训考核", "人员管理", "效率x5 · 周期-60%", ["岗位知识图谱推送", "AI出题自动考核", "培训进度可视化追踪"]),
+        ],
+    }
+    def make_quad_bubble(icon, title, cat, value, bullets, color):
+        li_html = "\n".join(f'<li class="flex items-start gap-1.5 leading-snug"><span class="text-[10px] mt-0.5 shrink-0" style="color:{color};">&#8226;</span><span class="flex-1">{b}</span></li>' for b in bullets)
+        return f'''
+          <div class="flex items-stretch gap-0 px-3 py-2.5 glass-card-hover rounded-lg">
+            <!-- 左侧：标题/分类/核心指标 — 占45%宽度 -->
+            <div style="flex:0 0 45%;" class="flex flex-col justify-center pr-3">
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="material-symbols-outlined text-base shrink-0" style="color:{color};">{icon}</span>
+                <p class="text-xs font-bold text-on-surface leading-tight">{title}</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0" style="background:{color}15;color:{color};">{cat}</span>
+                <span class="text-[10px] font-medium text-on-surface-variant">{value}</span>
+              </div>
             </div>
-            <h2 class="text-sm font-bold text-on-surface mb-1">{title}</h2>
-            <p class="text-xs text-on-surface-variant leading-relaxed">{desc}</p>
-          </article>
-'''
+            <!-- 右侧：明细要点 — 占55%宽度 -->
+            <div style="flex:0 0 55%;" class="border-l border-outline-variant/15 pl-3 flex items-center">
+              <ul class="text-[10px] text-on-surface-variant/80 space-y-1 w-full">
+{li_html}
+              </ul>
+            </div>
+          </div>'''
+
+    qw = "".join(make_quad_bubble(i, t, c, v, b, "#f37142") for i,t,c,v,b in quad_scenes["quick_win"])
+    qs = "".join(make_quad_bubble(i, t, c, v, b, "#f37142" if "\u2605\u2605\u2605\u2605\u2605" in t else "#308eef") for i,t,c,v,b in quad_scenes["strategic"])
+    qo = "".join(make_quad_bubble(i, t, c, v, b, "#308eef") for i,t,c,v,b in quad_scenes["opportunity"])
+    qd = "".join(make_quad_bubble(i, t, c, v, b, "#308eef") for i,t,c,v,b in quad_scenes["defer"])
+
     parts.append(f'''
-<section class="slide" data-slide-type="content-text-industry">
-  <main class="aspect-16-9 w-full flex flex-col px-margin-desktop py-6 relative overflow-hidden" style="padding-left:5%;padding-right:5%;">
+<section class="slide" data-slide-type="content-matrix">
+  <main class="w-full flex flex-col px-margin-desktop py-4 relative overflow-hidden" style="padding-left:5%;padding-right:5%;height:100vh;">
     <div class="absolute -top-[20%] -right-[10%] w-[60%] h-[60%] bg-primary-container/5 blur-[120px] rounded-full pointer-events-none"></div>
     <div class="absolute -bottom-[20%] -left-[10%] w-[50%] h-[50%] bg-secondary-container/5 blur-[100px] rounded-full pointer-events-none"></div>
-    <header class="flex justify-between items-end w-full mb-6 z-10">
-      <div class="flex items-center gap-4">
-        <div class="w-12 h-12 bg-[#f37142] flex items-center justify-center transform -skew-x-12">
-          <span class="material-symbols-outlined text-white text-3xl skew-x-12" style="font-variation-settings:'FILL' 1;">star</span>
+
+    <header class="flex justify-between items-end w-full mb-2 z-10 flex-shrink-0">
+      <div>
+        <div class="flex items-center gap-3 mb-1">
+          <div class="w-4 h-10 bg-[#f37142] rounded-sm -skew-x-12"></div>
+          <h1 class="text-3xl font-black italic text-on-surface tracking-tight">场景优先级矩阵</h1>
         </div>
-        <h1 class="text-4xl font-black italic header-gradient-text tracking-tight" style="font-family:'Hanken Grotesk','Noto Sans SC',sans-serif;">4个超级场景</h1>
+        <p class="text-sm text-on-surface-variant">从16场景到优先投入 — 业务价值 x 实施难度 二维评估</p>
       </div>
-      <div class="text-right">
-        <p class="text-on-surface-variant text-sm">&#9733;&#9733;&#9733;&#9733;&#9733; ROI最高</p>
+      <div class="text-right flex items-center gap-4">
+        <div class="text-xs text-on-surface-variant"><span class="inline-block w-3 h-3 rounded-sm mr-1" style="background:#f37142;"></span>超级场景</div>
+        <div class="text-xs text-on-surface-variant"><span class="inline-block w-3 h-3 rounded-sm mr-1" style="background:#308eef;"></span>高优场景</div>
       </div>
     </header>
-    <div class="grid grid-cols-4 grid-rows-2 gap-5 flex-grow z-10 pb-8">
-{super_html}
+
+    <!-- Matrix Area -->
+    <div class="flex-1 flex z-10 min-h-0">
+      <div class="flex-1 flex flex-col">
+        <div class="flex-1 flex min-h-0">
+          <!-- Y-axis labels -->
+          <div class="w-10 flex flex-col justify-between items-center py-1 shrink-0">
+            <div class="flex flex-col items-center gap-1">
+              <span class="text-[10px] text-outline">&#x25B2;</span>
+              <span class="vertical-text text-[11px] text-outline tracking-widest">实施难度 低</span>
+            </div>
+            <div class="flex flex-col items-center gap-1">
+              <span class="vertical-text text-[11px] text-outline tracking-widest">实施难度 高</span>
+              <span class="text-[10px] text-outline">&#x25BC;</span>
+            </div>
+          </div>
+          <!-- Matrix Grid -->
+          <div class="flex-1 grid grid-cols-2 grid-rows-2 gap-0 rounded-xl overflow-hidden border border-outline-variant/20 shadow-sm min-h-0">
+            <!-- Q1: Top-Left = 低价值 + 低难度 = Near-term -->
+            <div class="bg-[#f0f6fe] border-b border-r border-outline-variant/10 p-2 flex flex-col">
+              <div class="flex items-center gap-2 mb-2">
+                <span class="material-symbols-outlined text-lg" style="color:#308eef;">trending_up</span>
+                <span class="text-sm font-black" style="color:#308eef;">择机实施</span>
+                <span class="text-xs text-outline/60 pl-2 border-l border-outline-variant/20 ml-1">Near-term</span>
+              </div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                {qo}
+              </div>
+            </div>
+            <!-- Q2: Top-Right = 高价值 + 低难度 = Quick Wins ★★★★★ -->
+            <div class="bg-[#fef5f1] border-b border-outline-variant/10 p-2 flex flex-col">
+              <div class="flex items-center gap-2 mb-2">
+                <span class="material-symbols-outlined text-lg" style="color:#f37142;">bolt</span>
+                <span class="text-sm font-black" style="color:#f37142;">优先投入</span>
+                <span class="text-xs text-outline/60 pl-2 border-l border-outline-variant/20 ml-1">Quick Win</span>
+              </div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                {qw}
+              </div>
+            </div>
+            <!-- Q3: Bottom-Left = 低价值 + 高难度 = Defer -->
+            <div class="bg-[#f8f9fb] border-r border-outline-variant/10 p-2 flex flex-col">
+              <div class="flex items-center gap-2 mb-2">
+                <span class="material-symbols-outlined text-lg text-outline">schedule</span>
+                <span class="text-sm font-black text-outline">后续推进</span>
+                <span class="text-xs text-outline/60 pl-2 border-l border-outline-variant/20 ml-1">Later</span>
+              </div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                {qd}
+              </div>
+            </div>
+            <!-- Q4: Bottom-Right = 高价值 + 高难度 = Strategic ★★★★★ -->
+            <div class="bg-[#fff8f5] p-2 flex flex-col">
+              <div class="flex items-center gap-2 mb-2">
+                <span class="material-symbols-outlined text-lg" style="color:#f37142;">rocket_launch</span>
+                <span class="text-sm font-black" style="color:#f37142;">战略布局</span>
+                <span class="text-xs text-outline/60 pl-2 border-l border-outline-variant/20 ml-1">Strategic</span>
+              </div>
+              <div class="flex-1 flex flex-col justify-center gap-2">
+                {qs}
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- X-axis labels -->
+        <div class="flex h-6">
+          <div class="w-10"></div>
+          <div class="flex-1 flex">
+            <div class="flex-1 flex items-center justify-start pl-2"><span class="text-[10px] text-outline tracking-wider uppercase">&#x25C0; 业务价值 低</span></div>
+            <div class="flex-1 flex items-center justify-end pr-2"><span class="text-[10px] text-outline tracking-wider uppercase">业务价值 高 &#x25B6;</span></div>
+          </div>
+        </div>
+      </div>
     </div>
-    <footer class="mt-auto pt-4 border-t border-outline-variant/20 flex justify-between items-center z-10">
-      <span class="text-xs text-outline uppercase tracking-widest" style="font-family:'Geist',sans-serif;">High-ROI Super Scenarios</span>
-    </footer>
+
   </main>
 </section>
 ''')
